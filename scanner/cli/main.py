@@ -409,6 +409,9 @@ def scan(
     fail_on: str | None = typer.Option(
         None, "--fail-on", help="CI threshold: critical, high, medium, any"
     ),
+    system_prompt_file: str | None = typer.Option(
+        None, "--system-prompt-file", help="Path to target system prompt file"
+    ),
     baseline: str | None = typer.Option(
         None, "--baseline", help="Previous JSON report for baseline comparison"
     ),
@@ -454,6 +457,8 @@ def scan(
         cli_overrides["budget"] = budget_override
     if fail_on is not None:
         cli_overrides["fail_on"] = fail_on.lower()
+    if system_prompt_file is not None:
+        cli_overrides["system_prompt_file"] = Path(system_prompt_file)
 
     try:
         config = load_scan_config(

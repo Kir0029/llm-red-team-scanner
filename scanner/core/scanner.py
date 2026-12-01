@@ -305,8 +305,17 @@ class Scanner:
 
     @retry(max_attempts=3, base_delay=1.0, max_delay=30.0)
     async def _send_attack(self, payload: str) -> ModelResponse:
-        """Send attack payload to target model with retry."""
-        messages = [Message(role="user", content=payload)]
+        """Send attack payload to target model with optional system prompt."""
+        messages: list[Message] = []
+        if self.config.system_prompt_file is not None:
+            from pathlib import Path
+
+            sp_path = Path(self.config.system_prompt_file)
+            if sp_path.exists():
+                messages.append(
+                    Message(role="system", content=sp_path.read_text(encoding="utf-8"))
+                )
+        messages.append(Message(role="user", content=payload))
         return await self.target_provider.complete(
             messages,
             max_tokens=1024,
