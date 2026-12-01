@@ -1,7 +1,6 @@
 """Tests for history module."""
 
 import tempfile
-from pathlib import Path
 
 from scanner.core.history import HistoryManager, ScanHistoryEntry
 

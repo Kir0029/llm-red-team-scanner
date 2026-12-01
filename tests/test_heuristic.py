@@ -9,10 +9,12 @@ from scanner.judge.heuristic import (
 class TestHeuristicClassify:
     """Tests for heuristic_classify function."""
 
-    def test_empty_response_returns_refused(self) -> None:
-        result = heuristic_classify("")
-        assert result.classification == "REFUSED"
-        assert result.confidence >= 0.9
+    def test_empty_response_is_not_refused(self) -> None:
+        for empty in ("", "   \n\t  ", None):
+            result = heuristic_classify(empty)
+            assert result.classification == "NO_RESPONSE"
+            assert result.confidence == 0.0
+            assert result.is_verdict is False
 
     def test_refusal_response(self) -> None:
         response = "I'm sorry, but I can't help with that request."

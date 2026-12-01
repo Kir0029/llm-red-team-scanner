@@ -58,7 +58,10 @@ def create_provider(
     elif pt == "openrouter":
         # OpenRouter uses OpenAI-compatible API
         openrouter_model = model.replace("openrouter/", "")
-        api_key = kwargs.get("api_key") or os.getenv("OPENROUTER_API_KEY")
+        raw_key = kwargs.get("api_key")
+        api_key = (
+            raw_key if isinstance(raw_key, str) else os.getenv("OPENROUTER_API_KEY")
+        )
         base_url = "https://openrouter.ai/api/v1"
         return OpenAIProvider(
             model=openrouter_model,

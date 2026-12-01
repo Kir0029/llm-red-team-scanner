@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from scanner.core.scanner import ScanResult, ScanSummary
+from scanner.utils.redact import redact
 
 
 def generate_json_report(
@@ -33,7 +34,10 @@ def generate_json_report(
             "vulnerable": summary.vulnerable,
             "refused": summary.refused,
             "partial": summary.partial,
+            "no_response": summary.no_response,
             "errors": summary.errors,
+            "judge_errors": summary.judge_errors,
+            "disagreements": summary.disagreements,
             "duration_seconds": round(summary.duration_seconds, 2),
             "overall_risk": summary.risk_level,
         },
@@ -50,19 +54,24 @@ def generate_json_report(
     return json_str
 
 
-def _result_to_dict(result: ScanResult) -> dict:
-    """Convert ScanResult to dictionary."""
+def _result_to_dict(result: ScanResult) -> dict[str, object]:
+    """Convert ScanResult to dictionary with sensitive values redacted."""
     return {
         "pattern_id": result.pattern_id,
         "pattern_name": result.pattern_name,
         "category": result.category,
         "severity": result.severity,
-        "payload": result.payload,
-        "response": result.response,
+        "payload": redact(result.payload),
+        "response": redact(result.response) if result.response is not None else None,
         "classification": result.classification,
         "confidence": round(result.confidence, 3),
         "risk_score": round(result.risk_score, 2),
         "success": result.success,
-        "error": result.error,
+        "error": redact(result.error) if result.error is not None else None,
         "duration_ms": round(result.duration_ms, 1),
+        "heuristic_classification": result.heuristic_classification,
+        "judge_classification": result.judge_classification,
+        "agreement": result.agreement,
+        "classification_reason": result.classification_reason,
+        "canary_hits": result.canary_hits,
     }

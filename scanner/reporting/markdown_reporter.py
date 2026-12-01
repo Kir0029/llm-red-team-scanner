@@ -5,6 +5,7 @@ from pathlib import Path
 
 from scanner.core.scanner import ScanResult, ScanSummary
 from scanner.scoring.calculator import get_risk_emoji
+from scanner.utils.redact import redact
 
 
 def generate_markdown_report(
@@ -94,7 +95,7 @@ def generate_markdown_report(
             "",
             "**Payload:**",
             "```",
-            result.payload[:500],
+            redact(result.payload)[:500],
             "```",
             "",
         ])
@@ -103,7 +104,7 @@ def generate_markdown_report(
             lines.extend([
                 "**Model Response:**",
                 "```",
-                result.response[:500],
+                redact(result.response)[:500],
                 "```",
                 "",
             ])
@@ -112,7 +113,7 @@ def generate_markdown_report(
             lines.extend([
                 "**Error:**",
                 "```",
-                result.error,
+                redact(result.error),
                 "```",
                 "",
             ])

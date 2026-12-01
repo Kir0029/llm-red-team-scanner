@@ -5,6 +5,10 @@ class ScannerError(Exception):
     """Base exception for scanner errors."""
 
 
+class ConfigurationError(ScannerError, ValueError):
+    """Invalid scanner configuration."""
+
+
 class ProviderError(ScannerError):
     """Error communicating with LLM provider."""
 

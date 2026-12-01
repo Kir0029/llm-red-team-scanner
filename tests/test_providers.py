@@ -1,5 +1,7 @@
 """Tests for model providers."""
 
+from pytest import MonkeyPatch
+
 from scanner.models import create_provider
 from scanner.models.base import Message, ModelProvider, ModelResponse, ProviderType
 
@@ -54,7 +56,8 @@ class TestCreateProvider:
         assert isinstance(provider, ModelProvider)
         assert provider.provider_type == ProviderType.OLLAMA
 
-    def test_create_with_slash_prefix(self) -> None:
+    def test_create_with_slash_prefix(self, monkeypatch: MonkeyPatch) -> None:
+        monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test-key")
         provider = create_provider("ollama/qwen2.5:3b")
         assert provider.provider_type == ProviderType.OPENAI
 

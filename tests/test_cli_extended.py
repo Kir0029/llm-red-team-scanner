@@ -4,7 +4,7 @@ from typer.testing import CliRunner
 
 from scanner.cli.main import app
 
-runner = CliRunner()
+runner = CliRunner(env={"NO_COLOR": "1", "TERM": "dumb"})
 
 
 class TestCLIListPatterns:

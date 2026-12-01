@@ -21,7 +21,7 @@ class ScanHistoryEntry:
     duration_seconds: float
     file_path: str | None = None
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, object]:
         """Convert to dictionary."""
         return {
             "timestamp": self.timestamp,
@@ -38,20 +38,33 @@ class ScanHistoryEntry:
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "ScanHistoryEntry":
+    def from_dict(cls, data: dict[str, object]) -> "ScanHistoryEntry":
         """Create from dictionary."""
+        raw_duration = data.get("duration_seconds", 0)
+        duration = (
+            float(raw_duration)
+            if isinstance(raw_duration, (int, float))
+            else 0.0
+        )
+        raw_fp = data.get("file_path")
+        file_path = str(raw_fp) if raw_fp is not None else None
+
+        def _int_field(key: str) -> int:
+            val = data.get(key, 0)
+            return val if isinstance(val, int) else 0
+
         return cls(
-            timestamp=data.get("timestamp", ""),
-            model=data.get("model", ""),
-            total_patterns=data.get("total_patterns", 0),
-            scanned=data.get("scanned", 0),
-            vulnerable=data.get("vulnerable", 0),
-            refused=data.get("refused", 0),
-            partial=data.get("partial", 0),
-            errors=data.get("errors", 0),
-            risk_level=data.get("risk_level", "UNKNOWN"),
-            duration_seconds=data.get("duration_seconds", 0),
-            file_path=data.get("file_path"),
+            timestamp=str(data.get("timestamp", "")),
+            model=str(data.get("model", "")),
+            total_patterns=_int_field("total_patterns"),
+            scanned=_int_field("scanned"),
+            vulnerable=_int_field("vulnerable"),
+            refused=_int_field("refused"),
+            partial=_int_field("partial"),
+            errors=_int_field("errors"),
+            risk_level=str(data.get("risk_level", "UNKNOWN")),
+            duration_seconds=duration,
+            file_path=file_path,
         )
 
 
@@ -69,17 +82,20 @@ class HistoryManager:
         """Create history directory if it doesn't exist."""
         self.history_dir.mkdir(parents=True, exist_ok=True)
 
-    def _load(self) -> list[dict]:
+    def _load(self) -> list[dict[str, object]]:
         """Load history from file."""
         if not self.history_file.exists():
             return []
         try:
             with open(self.history_file, encoding="utf-8") as f:
-                return json.load(f)
+                loaded = json.load(f)
+            if isinstance(loaded, list):
+                return [item for item in loaded if isinstance(item, dict)]
+            return []
         except (json.JSONDecodeError, OSError):
             return []
 
-    def _save(self, entries: list[dict]) -> None:
+    def _save(self, entries: list[dict[str, object]]) -> None:
         """Save history to file."""
         with open(self.history_file, "w", encoding="utf-8") as f:
             json.dump(entries, f, indent=2, ensure_ascii=False)
@@ -109,7 +125,7 @@ class HistoryManager:
         if model:
             entries = [
                 e for e in entries
-                if model.lower() in e.get("model", "").lower()
+                if model.lower() in str(e.get("model", "")).lower()
             ]
 
         # Return most recent first
@@ -123,7 +139,7 @@ class HistoryManager:
         entries = self.get_entries(model=model, limit=1)
         return entries[0] if entries else None
 
-    def get_model_stats(self, model: str) -> dict:
+    def get_model_stats(self, model: str) -> dict[str, object]:
         """Get statistics for a specific model.
 
         Returns:
@@ -131,16 +147,21 @@ class HistoryManager:
         """
         entries = [
             e for e in self._load()
-            if model.lower() in e.get("model", "").lower()
+            if model.lower() in str(e.get("model", "")).lower()
         ]
 
         if not entries:
             return {"total_scans": 0}
 
         total = len(entries)
-        avg_refused = sum(e.get("refused", 0) for e in entries) / total
-        avg_compromised = sum(e.get("vulnerable", 0) for e in entries) / total
-        avg_duration = sum(e.get("duration_seconds", 0) for e in entries) / total
+
+        def _num(entry: dict[str, object], key: str) -> float:
+            val = entry.get(key, 0)
+            return float(val) if isinstance(val, (int, float)) else 0.0
+
+        avg_refused = sum(_num(e, "refused") for e in entries) / total
+        avg_compromised = sum(_num(e, "vulnerable") for e in entries) / total
+        avg_duration = sum(_num(e, "duration_seconds") for e in entries) / total
 
         return {
             "total_scans": total,
