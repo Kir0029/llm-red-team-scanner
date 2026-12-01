@@ -117,8 +117,14 @@ class Scanner:
         on_progress: Callable[[ScanResult], None] | None = None,
     ) -> None:
         self.config = config
+        resolved_target_type = (
+            config.target.type
+            if config.target is not None and config.target.type not in ("auto", "")
+            else None
+        )
         self.target_provider: ModelProvider = create_provider(
             config.model,
+            provider_type=resolved_target_type,
             api_key=config.api_key.get_secret_value()
             if config.api_key is not None
             else None,

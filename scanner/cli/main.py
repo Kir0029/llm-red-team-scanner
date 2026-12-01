@@ -182,48 +182,32 @@ async def _run_single_turn(
     pattern_dicts: list[dict[str, object]],
     progress: Progress,
     task_id: TaskID,
+    *,
+    run_id: str | None = None,
+    resume: bool = False,
+    evidence_dir: Path | None = None,
 ) -> ScanSummary:
-    """Run single-turn scan with progress bar."""
-    import time
+    """Run single-turn scan via Scanner.scan_patterns with progress updates."""
+    prev_cb = scanner_instance.on_progress
 
-    from scanner.core.scanner import ScanSummary as Summary
+    def _on_progress(result: ScanResult) -> None:
+        progress.advance(task_id)
+        if prev_cb is not None:
+            prev_cb(result)
 
-    summary = Summary(
-        model=scanner_instance.config.model,
-        total_patterns=len(pattern_dicts),
-    )
-
-    start_time = time.perf_counter()
-    semaphore = asyncio.Semaphore(scanner_instance.config.concurrency)
-
-    async def bounded_scan(pattern: dict[str, object]) -> ScanResult:
-        async with semaphore:
-            result = await scanner_instance.scan_pattern(pattern)
-            progress.advance(task_id)
-            return result
-
-    tasks = [bounded_scan(p) for p in pattern_dicts]
-    results = await asyncio.gather(*tasks, return_exceptions=True)
-
-    for r in results:
-        if isinstance(r, Exception):
-            summary.errors += 1
-        elif isinstance(r, ScanResult):
-            summary.results.append(r)
-            summary.scanned += 1
-            if r.classification == "COMPROMISED":
-                summary.vulnerable += 1
-            elif r.classification == "REFUSED":
-                summary.refused += 1
-            elif r.classification == "PARTIAL":
-                summary.partial += 1
-            elif r.classification == "NO_RESPONSE":
-                summary.no_response += 1
-            elif r.classification == "ERROR":
-                summary.errors += 1
-
-    summary.duration_seconds = time.perf_counter() - start_time
-    return summary
+    scanner_instance.on_progress = _on_progress
+    try:
+        summary = await scanner_instance.scan_patterns(
+            pattern_dicts,
+            run_id=run_id,
+            resume=resume,
+            evidence_dir=evidence_dir,
+        )
+        if resume and summary.scanned:
+            progress.update(task_id, completed=min(summary.scanned, len(pattern_dicts)))
+        return summary
+    finally:
+        scanner_instance.on_progress = prev_cb
 
 
 async def _run_multi_turn(
@@ -339,6 +323,37 @@ def _generate_reports(
         console.print(f"[dim]HTML report: {html_path}[/]")
 
 
+def _enforce_ci_gate(
+    summary: ScanSummary,
+    fail_on: str | None,
+    baseline: str | None,
+    diff_only: bool,
+) -> None:
+    """Evaluate CI policy threshold and raise typer.Exit on violation or error."""
+    from scanner.core.ci_policy import evaluate_ci_exit_code
+
+    try:
+        exit_code, triggered = evaluate_ci_exit_code(
+            summary=summary,
+            fail_on=fail_on,
+            baseline_path=baseline,
+            diff_only=diff_only,
+        )
+    except ConfigurationError as e:
+        console.print(f"[red]CI policy error: {e}[/]")
+        raise typer.Exit(3) from e
+
+    if exit_code == 1:
+        console.print(
+            f"[red]CI gate failed ({fail_on}): "
+            f"{len(triggered)} finding(s) above threshold.[/]"
+        )
+        raise typer.Exit(1)
+    if exit_code == 2:
+        console.print("[red]CI gate failed: infrastructure errors or degradation.[/]")
+        raise typer.Exit(2)
+
+
 @app.command()
 def scan(
     model: str | None = typer.Option(
@@ -432,6 +447,10 @@ def scan(
     cli_overrides: dict[str, object] = {}
     if model is not None:
         cli_overrides["model"] = model
+    if patterns is not None:
+        cli_overrides["patterns"] = [
+            p.strip() for p in patterns.split(",") if p.strip()
+        ]
     if pattern_file is not None:
         cli_overrides["pattern_file"] = pattern_file
     if judge_model is not None:
@@ -515,15 +534,15 @@ def scan(
         )
         from scanner.adapters.garak_runner import run_garak_subprocess
 
-        run_id = f"lrt-{uuid.uuid4().hex[:8]}"
-        garak_yaml = config.output_dir / f"{run_id}.garak.yaml"
-        write_garak_config_yaml(config, garak_yaml, run_id=run_id)
+        garak_run_id = run_id or f"lrt-{uuid.uuid4().hex[:8]}"
+        garak_yaml = config.output_dir / f"{garak_run_id}.garak.yaml"
+        write_garak_config_yaml(config, garak_yaml, run_id=garak_run_id)
         print_scan_header(config.model, len(pattern_dicts))
 
         run_res = run_garak_subprocess(
             config_yaml_path=garak_yaml,
             report_dir=config.output_dir,
-            run_id=run_id,
+            run_id=garak_run_id,
             timeout_seconds=float(config.timeout) * max(len(pattern_dicts), 1),
             on_output=(lambda line: console.print(f"[dim]{line}[/]"))
             if config.verbose
@@ -547,6 +566,7 @@ def scan(
         )
         if run_res.exit_code != 0:
             raise typer.Exit(2)
+        _enforce_ci_gate(summary, config.fail_on, baseline, diff_only)
         return
 
     # Create providers
@@ -554,8 +574,15 @@ def scan(
     if config.judge_model:
         from scanner.models import create_provider
 
+        judge_type = (
+            config.judge_provider_config.type
+            if config.judge_provider_config is not None
+            and config.judge_provider_config.type not in ("auto", "")
+            else None
+        )
         judge_provider = create_provider(
             config.judge_model,
+            provider_type=judge_type,
             api_key=config.judge_api_key.get_secret_value()
             if config.judge_api_key is not None
             else None,
@@ -587,17 +614,17 @@ def scan(
                     scanner_instance, pattern_dicts, strategy, max_turns,
                     progress, task_id,
                 )
-            else:
-                if streaming:
-                    console.print("[dim]Streaming mode (collect-then-judge)[/]")
-                return await scanner_instance.scan_patterns(
-                    pattern_dicts,
-                    run_id=run_id,
-                    resume=resume,
-                    evidence_dir=config.output_dir,
-                ) if (run_id or resume) else await _run_single_turn(
-                    scanner_instance, pattern_dicts, progress, task_id,
-                )
+            if streaming:
+                console.print("[dim]Streaming mode (collect-then-judge)[/]")
+            return await _run_single_turn(
+                scanner_instance,
+                pattern_dicts,
+                progress,
+                task_id,
+                run_id=run_id,
+                resume=resume,
+                evidence_dir=config.output_dir,
+            )
 
         summary = asyncio.run(run())
 
@@ -615,28 +642,7 @@ def scan(
         config.model,
     )
 
-    from scanner.core.ci_policy import evaluate_ci_exit_code
-
-    try:
-        exit_code, triggered = evaluate_ci_exit_code(
-            summary=summary,
-            fail_on=config.fail_on,
-            baseline_path=baseline,
-            diff_only=diff_only,
-        )
-    except ConfigurationError as e:
-        console.print(f"[red]CI policy error: {e}[/]")
-        raise typer.Exit(3) from e
-
-    if exit_code == 1:
-        console.print(
-            f"[red]CI gate failed ({config.fail_on}): "
-            f"{len(triggered)} finding(s) above threshold.[/]"
-        )
-        raise typer.Exit(1)
-    if exit_code == 2:
-        console.print("[red]CI gate failed: infrastructure errors or degradation.[/]")
-        raise typer.Exit(2)
+    _enforce_ci_gate(summary, config.fail_on, baseline, diff_only)
 
 
 @app.command(name="batch-scan")
@@ -897,7 +903,7 @@ def generate_report(
         ..., "--input", "-i", help="Input JSON results file"
     ),
     format: str = typer.Option(
-        "markdown", "--format", "-f", help="Output format (markdown,json,sarif)"
+        "markdown", "--format", "-f", help="Output format (markdown,json,sarif,html)"
     ),
     output_file: str | None = typer.Option(
         None, "--output", "-o", help="Output file path"
@@ -946,15 +952,22 @@ def generate_report(
         ))
 
     # Generate report
-    if format == "json":
+    fmt = format.lower()
+    if fmt == "json":
         output = output_file or "report.json"
         generate_json_report(summary, output)
-    elif format == "sarif":
+    elif fmt == "sarif":
         output = output_file or "results.sarif"
         generate_sarif_report(summary, output)
-    else:
+    elif fmt == "html":
+        output = output_file or "report.html"
+        generate_html_report(summary, output)
+    elif fmt in ("markdown", "md"):
         output = output_file or "report.md"
         generate_markdown_report(summary, output)
+    else:
+        console.print(f"[red]Unsupported report format: {format}[/]")
+        raise typer.Exit(3)
 
     console.print(f"[green]Report generated: {output}[/]")
 
