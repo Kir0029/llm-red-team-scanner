@@ -3,10 +3,12 @@
 import os
 
 from scanner.models.base import Message, ModelProvider, ModelResponse, ProviderType
+from scanner.models.gigachat_provider import GigaChatProvider
 from scanner.models.ollama_provider import OllamaProvider
 from scanner.models.openai_provider import OpenAIProvider
 
 __all__ = [
+    "GigaChatProvider",
     "Message",
     "ModelProvider",
     "ModelResponse",
@@ -47,7 +49,9 @@ def create_provider(
         pt = provider_type.lower()
     else:
         # Auto-detect from model name
-        if model.startswith("openrouter/"):
+        if model.lower().startswith("gigachat"):
+            pt = "gigachat"
+        elif model.startswith("openrouter/"):
             pt = "openrouter"
         elif "/" in model:
             # Any model with / (e.g. nvidia/nemotron, google/gemma, gpt-4/chatgpt)
@@ -56,7 +60,20 @@ def create_provider(
         else:
             pt = "ollama"
 
-    if pt == "ollama":
+    if pt == "gigachat":
+        if base_url is not None:
+            return GigaChatProvider(
+                model=model,
+                credentials=api_key,
+                base_url=base_url,
+                timeout=timeout,
+            )
+        return GigaChatProvider(
+            model=model,
+            credentials=api_key,
+            timeout=timeout,
+        )
+    elif pt == "ollama":
         if base_url is not None:
             return OllamaProvider(
                 model=model,

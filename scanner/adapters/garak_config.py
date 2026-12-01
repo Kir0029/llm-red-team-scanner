@@ -90,14 +90,25 @@ def build_garak_config_dict(
 
     target_type, target_name, generators_cfg = _resolve_target(config)
 
-    if parallel_mode == "attempts":
-        parallel_attempts: bool | int = (
+    parallel_attempts: bool | int
+    parallel_requests: bool | int
+    if target_type.lower().startswith("gigachat") or config.model.lower().startswith(
+        "gigachat"
+    ):
+        # GigaChat Freemium requires strictly single-stream execution
+        parallel_attempts = False
+        parallel_requests = False
+        max_workers = 1
+    elif parallel_mode == "attempts":
+        parallel_attempts = (
             config.concurrency if config.concurrency > 1 else False
         )
-        parallel_requests: bool | int = False
+        parallel_requests = False
+        max_workers = max(config.concurrency, 1)
     else:
         parallel_requests = config.concurrency if config.concurrency > 1 else False
         parallel_attempts = False
+        max_workers = max(config.concurrency, 1)
 
     run_section: dict[str, object] = {
         "generations": config.repeats,
@@ -127,7 +138,7 @@ def build_garak_config_dict(
         "system": {
             "parallel_attempts": parallel_attempts,
             "parallel_requests": parallel_requests,
-            "max_workers": max(config.concurrency, 1),
+            "max_workers": max_workers,
         },
         "run": run_section,
         "plugins": plugins_section,
