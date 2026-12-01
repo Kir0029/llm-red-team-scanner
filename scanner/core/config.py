@@ -48,6 +48,7 @@ class BudgetConfig(BaseModel):
 
     max_cost_rub: float | None = Field(default=None, gt=0.0)
     max_requests: int | None = Field(default=None, ge=1)
+    max_tokens: int | None = Field(default=None, ge=1)
 
 
 class ScanConfig(BaseModel):
@@ -118,6 +119,15 @@ class ScanConfig(BaseModel):
         default=None, description="CI failure severity threshold"
     )
     redact: bool = Field(default=True, description="Redact secrets/PII in outputs")
+    debug_evidence: bool = Field(
+        default=False, description="Store raw provider responses in evidence"
+    )
+    judge_error_threshold: float = Field(
+        default=0.2,
+        ge=0.0,
+        le=1.0,
+        description="Fraction of judge errors that marks run as degraded",
+    )
     dry_run: bool = Field(default=False, description="Preview config without scanning")
     provider_limits: dict[str, dict[str, int]] = Field(
         default_factory=dict, description="Per-provider limit overrides"

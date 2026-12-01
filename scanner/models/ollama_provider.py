@@ -20,10 +20,12 @@ class OllamaProvider(ModelProvider):
         model: str,
         base_url: str = "http://localhost:11434",
         timeout: float = 30.0,
+        include_raw: bool = False,
     ) -> None:
         super().__init__(model=model, provider_type=ProviderType.OLLAMA)
         self.base_url = base_url
         self.timeout = timeout
+        self.include_raw = include_raw
         self._client = ollama_lib.AsyncClient(host=base_url, timeout=timeout)
 
     async def complete(
@@ -69,7 +71,7 @@ class OllamaProvider(ModelProvider):
                     "completion_tokens": response.get("eval_count", 0),
                 },
                 finish_reason="stop" if response.get("done") else "length",
-                raw=dict(response),
+                raw=dict(response) if self.include_raw else None,
             )
 
         except ollama_lib.ResponseError as e:

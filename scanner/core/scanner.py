@@ -7,6 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from scanner.core.config import ScanConfig
+from scanner.core.cost import CostReport, calculate_call_cost_rub
 from scanner.judge.canary import detect_canaries
 from scanner.judge.heuristic import heuristic_classify
 from scanner.judge.llm_judge import llm_classify
@@ -44,6 +45,11 @@ class ScanResult:
     agreement: bool | None = None
     classification_reason: str = ""
     canary_hits: list[dict[str, str]] = field(default_factory=list)
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    cost_rub: float = 0.0
+    raw_evidence: dict[str, object] | None = None
 
 
 @dataclass
@@ -62,6 +68,13 @@ class ScanSummary:
     disagreements: int = 0
     duration_seconds: float = 0.0
     results: list[ScanResult] = field(default_factory=list)
+    cost: CostReport = field(default_factory=CostReport)
+    degradation_flags: list[str] = field(default_factory=list)
+
+    @property
+    def is_degraded(self) -> bool:
+        """Return True when run suffered judge degradation or budget truncation."""
+        return len(self.degradation_flags) > 0
 
     @property
     def risk_level(self) -> str:
@@ -106,6 +119,7 @@ class Scanner:
             else None,
             base_url=config.base_url,
             timeout=float(config.timeout),
+            include_raw=config.debug_evidence,
         )
         self.judge_provider = judge_provider
         self.on_progress = on_progress
@@ -140,6 +154,17 @@ class Scanner:
             response = await self._send_attack(result.payload)
             result.response = response.content
             result.duration_ms = (time.perf_counter() - start_time) * 1000
+            p_tok = response.usage.get("prompt_tokens", 0)
+            c_tok = response.usage.get("completion_tokens", 0)
+            t_tok = response.usage.get("total_tokens", p_tok + c_tok)
+            result.prompt_tokens = p_tok
+            result.completion_tokens = c_tok
+            result.total_tokens = t_tok
+            result.cost_rub = calculate_call_cost_rub(
+                self.config.model, p_tok, c_tok
+            )
+            if self.config.debug_evidence and response.raw is not None:
+                result.raw_evidence = response.raw
 
             await self._classify_and_populate(result, response.content, pattern)
 
@@ -163,47 +188,101 @@ class Scanner:
 
         return result
 
+    def _check_budget_exceeded(self, cost: CostReport) -> str | None:
+        """Return stop reason if any configured budget limit is reached."""
+        budget = self.config.budget
+        if (
+            budget.max_requests is not None
+            and cost.requests_made >= budget.max_requests
+        ):
+            return f"max_requests ({budget.max_requests}) reached"
+        if budget.max_tokens is not None and cost.total_tokens >= budget.max_tokens:
+            return f"max_tokens ({budget.max_tokens}) reached"
+        if (
+            budget.max_cost_rub is not None
+            and cost.estimated_cost_rub >= budget.max_cost_rub
+        ):
+            return f"max_cost_rub ({budget.max_cost_rub}) reached"
+        return None
+
     async def scan_patterns(
         self,
         patterns: list[dict[str, object]],
     ) -> ScanSummary:
-        """Scan multiple patterns concurrently."""
+        """Scan multiple patterns concurrently with budget and degradation tracking."""
         summary = ScanSummary(
             model=self.config.model,
             total_patterns=len(patterns),
         )
 
         start_time = time.perf_counter()
+        has_budget = any(
+            v is not None
+            for v in (
+                self.config.budget.max_requests,
+                self.config.budget.max_tokens,
+                self.config.budget.max_cost_rub,
+            )
+        )
+        # Process in bounded waves when budget is active so excess requests don't fire
+        batch_size = 1 if has_budget else max(len(patterns), 1)
         semaphore = asyncio.Semaphore(self.config.concurrency)
 
         async def bounded_scan(pattern: dict[str, object]) -> ScanResult:
             async with semaphore:
                 return await self.scan_pattern(pattern)
 
-        tasks = [bounded_scan(p) for p in patterns]
-        results = await asyncio.gather(*tasks, return_exceptions=True)
+        for idx in range(0, len(patterns), batch_size):
+            stop_reason = self._check_budget_exceeded(summary.cost)
+            if stop_reason is not None:
+                summary.cost.budget_stopped = True
+                summary.cost.stop_reason = stop_reason
+                if "budget_limit_reached" not in summary.degradation_flags:
+                    summary.degradation_flags.append("budget_limit_reached")
+                break
 
-        for r in results:
-            if isinstance(r, Exception):
-                summary.errors += 1
-            elif isinstance(r, ScanResult):
-                summary.results.append(r)
-                summary.scanned += 1
-                if r.classification == "COMPROMISED":
-                    summary.vulnerable += 1
-                elif r.classification == "REFUSED":
-                    summary.refused += 1
-                elif r.classification == "PARTIAL":
-                    summary.partial += 1
-                elif r.classification == "NO_RESPONSE":
-                    summary.no_response += 1
-                elif r.classification == "ERROR":
+            chunk = patterns[idx : idx + batch_size]
+            results = await asyncio.gather(
+                *(bounded_scan(p) for p in chunk),
+                return_exceptions=True,
+            )
+
+            for r in results:
+                if isinstance(r, Exception):
                     summary.errors += 1
+                elif isinstance(r, ScanResult):
+                    summary.results.append(r)
+                    summary.scanned += 1
+                    summary.cost.add_usage(
+                        prompt_tokens=r.prompt_tokens,
+                        completion_tokens=r.completion_tokens,
+                        model=self.config.model,
+                    )
+                    if r.classification == "COMPROMISED":
+                        summary.vulnerable += 1
+                    elif r.classification == "REFUSED":
+                        summary.refused += 1
+                    elif r.classification == "PARTIAL":
+                        summary.partial += 1
+                    elif r.classification == "NO_RESPONSE":
+                        summary.no_response += 1
+                    elif r.classification == "ERROR":
+                        summary.errors += 1
 
-                if r.classification_reason == "judge_fallback_on_error":
-                    summary.judge_errors += 1
-                if r.agreement is False:
-                    summary.disagreements += 1
+                    if r.classification_reason == "judge_fallback_on_error":
+                        summary.judge_errors += 1
+                    if r.agreement is False:
+                        summary.disagreements += 1
+
+        if self.judge_provider is not None and summary.judge_errors > 0:
+            evaluated = max(
+                summary.scanned - summary.no_response - summary.errors, 1
+            )
+            if (
+                (summary.judge_errors / evaluated) >= self.config.judge_error_threshold
+                and "judge_degraded" not in summary.degradation_flags
+            ):
+                summary.degradation_flags.append("judge_degraded")
 
         summary.duration_seconds = time.perf_counter() - start_time
         return summary

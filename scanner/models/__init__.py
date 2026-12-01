@@ -24,6 +24,7 @@ def create_provider(
     api_key: str | None = None,
     base_url: str | None = None,
     timeout: float = 30.0,
+    include_raw: bool = False,
     **kwargs: object,
 ) -> ModelProvider:
     """Factory function to create a model provider.
@@ -57,14 +58,20 @@ def create_provider(
 
     if pt == "ollama":
         if base_url is not None:
-            return OllamaProvider(model=model, base_url=base_url, timeout=timeout)
-        return OllamaProvider(model=model, timeout=timeout)
+            return OllamaProvider(
+                model=model,
+                base_url=base_url,
+                timeout=timeout,
+                include_raw=include_raw,
+            )
+        return OllamaProvider(model=model, timeout=timeout, include_raw=include_raw)
     elif pt == "openai":
         return OpenAIProvider(
             model=model,
             api_key=api_key,
             base_url=base_url,
             timeout=timeout,
+            include_raw=include_raw,
         )
     elif pt == "openrouter":
         # OpenRouter uses OpenAI-compatible API
@@ -76,6 +83,7 @@ def create_provider(
             api_key=resolved_key,
             base_url=resolved_url,
             timeout=timeout,
+            include_raw=include_raw,
         )
     else:
         raise ValueError(f"Unknown provider type: {pt}")
