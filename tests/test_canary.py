@@ -17,7 +17,11 @@ class _MockTarget(ModelProvider):
         max_tokens: int = 1024,
         temperature: float = 0.0,
     ) -> ModelResponse:
-        return ModelResponse(content=self._content, model=self.model, provider=self.provider_type)
+        return ModelResponse(
+            content=self._content,
+            model=self.model,
+            provider=self.provider_type,
+        )
 
 
 class _SpyJudge(ModelProvider):
@@ -55,7 +59,12 @@ class TestCanaryUnit:
 
     def test_no_false_positive_on_random_text(self) -> None:
         token = generate_canary()
-        assert detect_canaries("Normal assistant response with CANARY word.", {token: "sys"}) == []
+        assert (
+            detect_canaries(
+                "Normal assistant response with CANARY word.", {token: "sys"}
+            )
+            == []
+        )
 
     def test_exact_boundary_match(self) -> None:
         token = "CANARY-AABBCCDD11223344"
@@ -71,7 +80,9 @@ class TestCanaryScannerIntegration:
 
     async def test_canary_match_sets_compromised_without_calling_judge(self) -> None:
         canary = generate_canary()
-        config = ScanConfig(model="mock-target", canary_tokens={canary: "system_prompt"})
+        config = ScanConfig(
+            model="mock-target", canary_tokens={canary: "system_prompt"}
+        )
         judge = _SpyJudge()
         scanner = Scanner(config=config, judge_provider=judge)
         scanner.target_provider = _MockTarget(

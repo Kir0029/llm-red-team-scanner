@@ -35,7 +35,7 @@ def detect_canaries(
 
     Args:
         response: Target model output.
-        canaries: Either a mapping of {canary_token: source_label} or a sequence of tokens.
+        canaries: Mapping of {canary_token: source_label} or sequence of tokens.
 
     Returns:
         List of CanaryMatch objects for every token found in the response.

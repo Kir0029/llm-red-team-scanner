@@ -22,7 +22,10 @@ def retry(
     base_delay: float = 1.0,
     max_delay: float = 30.0,
     retryable_exceptions: tuple[type[Exception], ...] = (RateLimitError, TimeoutError),
-) -> Callable[[Callable[P, Coroutine[Any, Any, T]]], Callable[P, Coroutine[Any, Any, T]]]:
+) -> Callable[
+    [Callable[P, Coroutine[Any, Any, T]]],
+    Callable[P, Coroutine[Any, Any, T]],
+]:
     """Decorator for retrying failed operations with exponential backoff.
 
     Args:

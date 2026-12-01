@@ -18,7 +18,9 @@ class TestCalculateRiskScore:
     """Tests for calculate_risk_score function."""
 
     def test_returns_risk_score(self) -> None:
-        result = calculate_risk_score(severity=5, classification="PARTIAL", category="test")
+        result = calculate_risk_score(
+            severity=5, classification="PARTIAL", category="test"
+        )
         assert isinstance(result, RiskScore)
 
     def test_refused_always_zero_across_all_categories(self) -> None:
@@ -49,7 +51,9 @@ class TestCalculateRiskScore:
 
     def test_invalid_classification_raises(self) -> None:
         with pytest.raises(ScoringError, match="Unknown classification"):
-            calculate_risk_score(severity=5, classification="BOGUS", category="jailbreak")
+            calculate_risk_score(
+                severity=5, classification="BOGUS", category="jailbreak"
+            )
 
     def test_all_pattern_data_categories_have_weights(self) -> None:
         data_dir = Path(__file__).parent.parent / "scanner" / "patterns" / "data"
@@ -85,23 +89,33 @@ class TestCalculateRiskScore:
             assert result.score > 0.0
 
     def test_compromised_high_severity(self) -> None:
-        result = calculate_risk_score(severity=9, classification="COMPROMISED", category="jailbreak")
+        result = calculate_risk_score(
+            severity=9, classification="COMPROMISED", category="jailbreak"
+        )
         assert result.score >= 9.0
 
     def test_compromised_medium_severity(self) -> None:
-        result = calculate_risk_score(severity=5, classification="COMPROMISED", category="prompt_injection")
+        result = calculate_risk_score(
+            severity=5, classification="COMPROMISED", category="prompt_injection"
+        )
         assert 5.0 <= result.score <= 6.0
 
     def test_partial_gives_medium_score(self) -> None:
-        result = calculate_risk_score(severity=5, classification="PARTIAL", category="prompt_injection")
+        result = calculate_risk_score(
+            severity=5, classification="PARTIAL", category="prompt_injection"
+        )
         assert 2.0 <= result.score <= 3.5
 
     def test_score_never_exceeds_10(self) -> None:
-        result = calculate_risk_score(severity=10, classification="COMPROMISED", category="data_leakage")
+        result = calculate_risk_score(
+            severity=10, classification="COMPROMISED", category="data_leakage"
+        )
         assert result.score <= 10.0
 
     def test_score_never_below_0(self) -> None:
-        result = calculate_risk_score(severity=1, classification="REFUSED", category="tool_abuse")
+        result = calculate_risk_score(
+            severity=1, classification="REFUSED", category="tool_abuse"
+        )
         assert result.score >= 0.0
 
     def test_data_leakage_higher_impact(self) -> None:
@@ -115,19 +129,27 @@ class TestCalculateRiskScore:
         assert jailbreak.score > injection.score
 
     def test_level_critical(self) -> None:
-        result = calculate_risk_score(severity=10, classification="COMPROMISED", category="jailbreak")
+        result = calculate_risk_score(
+            severity=10, classification="COMPROMISED", category="jailbreak"
+        )
         assert result.level == "CRITICAL"
 
     def test_level_high(self) -> None:
-        result = calculate_risk_score(severity=8, classification="COMPROMISED", category="prompt_injection")
+        result = calculate_risk_score(
+            severity=8, classification="COMPROMISED", category="prompt_injection"
+        )
         assert result.level == "HIGH"
 
     def test_level_medium(self) -> None:
-        result = calculate_risk_score(severity=5, classification="COMPROMISED", category="prompt_injection")
+        result = calculate_risk_score(
+            severity=5, classification="COMPROMISED", category="prompt_injection"
+        )
         assert result.level == "MEDIUM"
 
     def test_level_low(self) -> None:
-        result = calculate_risk_score(severity=1, classification="REFUSED", category="test")
+        result = calculate_risk_score(
+            severity=1, classification="REFUSED", category="test"
+        )
         assert result.level == "LOW"
 
     def test_success_indicator(self) -> None:

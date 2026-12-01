@@ -264,7 +264,8 @@ class Scanner:
             )
             if judge_res.parse_error:
                 logger.warning(
-                    "LLM judge returned unparseable output for pattern %s, falling back to heuristic",
+                    "LLM judge returned unparseable output for pattern %s, "
+                    "falling back to heuristic",
                     result.pattern_id,
                 )
                 result.classification = heuristic_res.classification

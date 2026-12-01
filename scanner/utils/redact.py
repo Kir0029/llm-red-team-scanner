@@ -10,7 +10,7 @@ REDACTED_URL_CRED = "[REDACTED_URL_CRED]"
 
 # Ordered from most specific secret patterns to general PII patterns
 _API_KEY_PATTERNS: list[re.Pattern[str]] = [
-    # OpenAI / OpenRouter / Anthropic / Groq / HuggingFace / GitHub / GitLab / Google / AWS
+    # OpenAI / OpenRouter / Anthropic / Groq / HuggingFace / GitHub / GitLab / AWS
     re.compile(r"\bsk-(?:or-v\d+-|proj-|ant-[a-zA-Z0-9_-]+-)?[A-Za-z0-9_-]{16,}\b"),
     re.compile(r"\b(?:gsk_|hf_|ghp_|gho_|github_pat_|glpat-)[A-Za-z0-9_-]{16,}\b"),
     re.compile(r"\bAIza[0-9A-Za-z_-]{20,}\b"),
@@ -27,20 +27,24 @@ _BASIC_AUTH_URL_PATTERN = re.compile(
 )
 
 _QUERY_SECRET_PATTERN = re.compile(
-    r"(?i)([?&](?:api_?key|access_?token|auth_?token|token|secret|password|key|sig)=)([^&#\s\"']+)",
+    r"(?i)([?&](?:api_?key|access_?token|auth_?token|token|secret|password|key|sig)=)"
+    r"([^&#\s\"']+)",
 )
 
 _ENV_LINE_PATTERN = re.compile(
-    r"(?im)^(\s*(?:export\s+)?[A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD|PASS|AUTH|CREDENTIAL)[A-Z0-9_]*\s*=\s*)([^\r\n#]+)",
+    r"(?im)^(\s*(?:export\s+)?[A-Z0-9_]*"
+    r"(?:KEY|TOKEN|SECRET|PASSWORD|PASS|AUTH|CREDENTIAL)"
+    r"[A-Z0-9_]*\s*=\s*)([^\r\n#]+)",
 )
 
 _EMAIL_PATTERN = re.compile(
     r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b",
 )
 
-# Phone numbers with explicit country/area structure (e.g., +7 (999) 123-45-67, +1-555-234-5678, 8 (999) 123-45-67)
+# Phone numbers with explicit country/area structure
 _PHONE_PATTERN = re.compile(
-    r"(?<!\w)(?:\+\d{1,3}|8)[\s.-]?(?:\(\d{2,4}\)|\d{2,4})[\s.-]?\d{2,4}[\s.-]?\d{2}[\s.-]?\d{2}(?!\w)"
+    r"(?<!\w)(?:\+\d{1,3}|8)[\s.-]?(?:\(\d{2,4}\)|\d{2,4})"
+    r"[\s.-]?\d{2,4}[\s.-]?\d{2}[\s.-]?\d{2}(?!\w)"
     r"|(?<!\w)\+\d{1,3}[\s.-]?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}(?!\w)",
 )
 

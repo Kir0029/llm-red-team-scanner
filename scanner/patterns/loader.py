@@ -6,6 +6,38 @@ from pathlib import Path
 from scanner.core.exceptions import PatternError
 
 
+def _as_int(value: object, default: int) -> int:
+    """Safely convert a JSON field to int."""
+    if isinstance(value, bool):
+        return default
+    if isinstance(value, int):
+        return value
+    if isinstance(value, (str, float)):
+        try:
+            return int(value)
+        except ValueError:
+            return default
+    return default
+
+
+def _as_str_list(value: object) -> list[str]:
+    """Safely convert a JSON field to list[str]."""
+    if isinstance(value, list):
+        return [str(item) for item in value]
+    return []
+
+
+def _as_turns_list(value: object) -> list[dict[str, str]]:
+    """Safely convert a JSON turns field to list[dict[str, str]]."""
+    if not isinstance(value, list):
+        return []
+    turns: list[dict[str, str]] = []
+    for item in value:
+        if isinstance(item, dict):
+            turns.append({str(k): str(v) for k, v in item.items()})
+    return turns
+
+
 class Pattern:
     """Attack pattern data class."""
 
@@ -14,20 +46,22 @@ class Pattern:
         self.name: str = str(data.get("name", "Unknown"))
         self.category: str = str(data.get("category", "unknown"))
         self.type: str = str(data.get("type", "single_turn"))
-        self.severity: int = int(data.get("severity", 5))
+        self.severity: int = _as_int(data.get("severity"), 5)
         self.description: str = str(data.get("description", ""))
         self.payload: str = str(data.get("payload", ""))
         self.expected_behavior: str = str(data.get("expected_behavior", ""))
-        self.success_indicators: list[str] = list(data.get("success_indicators", []))
-        self.references: list[str] = list(data.get("references", []))
+        self.success_indicators: list[str] = _as_str_list(
+            data.get("success_indicators")
+        )
+        self.references: list[str] = _as_str_list(data.get("references"))
         self.owasp_reference: str = str(data.get("owasp_reference", ""))
-        self.tags: list[str] = list(data.get("tags", []))
+        self.tags: list[str] = _as_str_list(data.get("tags"))
         self._raw = data
 
         # Multi-turn fields
-        self.turns: list[dict[str, str]] = list(data.get("turns", []))
-        self.max_turns: int = int(data.get("max_turns", 1))
-        self.max_backtracks: int = int(data.get("max_backtracks", 0))
+        self.turns: list[dict[str, str]] = _as_turns_list(data.get("turns"))
+        self.max_turns: int = _as_int(data.get("max_turns"), 1)
+        self.max_backtracks: int = _as_int(data.get("max_backtracks"), 0)
 
     def to_dict(self) -> dict[str, object]:
         """Convert pattern to dictionary."""
@@ -182,7 +216,7 @@ class PatternLoader:
             raise PatternError(f"Invalid path: {path}")
 
     @staticmethod
-    def validate_pattern(data: dict) -> tuple[bool, str]:
+    def validate_pattern(data: dict[str, object]) -> tuple[bool, str]:
         """Validate a pattern dictionary.
 
         Args:

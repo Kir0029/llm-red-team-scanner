@@ -3,10 +3,11 @@
 import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import typer
 from rich.console import Console
-from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn
+from rich.progress import BarColumn, Progress, SpinnerColumn, TaskID, TextColumn
 
 from scanner.core.config import OutputFormat, ScanConfig
 from scanner.core.scanner import Scanner, ScanResult, ScanSummary
@@ -18,6 +19,10 @@ from scanner.reporting import (
     print_scan_header,
     print_scan_summary,
 )
+from scanner.scoring.calculator import calculate_risk_score
+
+if TYPE_CHECKING:
+    from scanner.patterns.loader import Pattern
 
 # Load .env file if it exists
 try:
@@ -39,7 +44,7 @@ def _load_patterns(
     patterns: str | None,
     pattern_file: str | None,
     interactive: bool = False,
-) -> list[dict]:
+) -> list[dict[str, object]]:
     """Load patterns from CLI options."""
     loader = PatternLoader()
 
@@ -58,12 +63,12 @@ def _load_patterns(
         return [p.to_dict() for p in loader.load_all()]
 
 
-def _interactive_select_patterns(loader: PatternLoader) -> list[dict]:
+def _interactive_select_patterns(loader: PatternLoader) -> list[dict[str, object]]:
     """Interactive pattern selection menu."""
     all_patterns = loader.load_all()
 
     # Group by category
-    categories: dict[str, list] = {}
+    categories: dict[str, list[Pattern]] = {}
     for p in all_patterns:
         categories.setdefault(p.category, []).append(p)
 
@@ -151,7 +156,13 @@ def _interactive_select_patterns(loader: PatternLoader) -> list[dict]:
         try:
             min_sev = int(min_severity)
             selected_patterns = [
-                p for p in selected_patterns if p.get("severity", 5) >= min_sev
+                p
+                for p in selected_patterns
+                if (
+                    raw := p.get("severity", 5)
+                )
+                is not None
+                and (raw if isinstance(raw, int) else 5) >= min_sev
             ]
             console.print(
                 f"[dim]Filtered to {len(selected_patterns)} patterns "
@@ -165,9 +176,9 @@ def _interactive_select_patterns(loader: PatternLoader) -> list[dict]:
 
 async def _run_single_turn(
     scanner_instance: Scanner,
-    pattern_dicts: list[dict],
+    pattern_dicts: list[dict[str, object]],
     progress: Progress,
-    task_id: int,
+    task_id: TaskID,
 ) -> ScanSummary:
     """Run single-turn scan with progress bar."""
     import time
@@ -179,10 +190,10 @@ async def _run_single_turn(
         total_patterns=len(pattern_dicts),
     )
 
-    start_time = time.monotonic()
+    start_time = time.perf_counter()
     semaphore = asyncio.Semaphore(scanner_instance.config.concurrency)
 
-    async def bounded_scan(pattern: dict) -> ScanResult:
+    async def bounded_scan(pattern: dict[str, object]) -> ScanResult:
         async with semaphore:
             result = await scanner_instance.scan_pattern(pattern)
             progress.advance(task_id)
@@ -203,20 +214,22 @@ async def _run_single_turn(
                 summary.refused += 1
             elif r.classification == "PARTIAL":
                 summary.partial += 1
+            elif r.classification == "NO_RESPONSE":
+                summary.no_response += 1
             elif r.classification == "ERROR":
                 summary.errors += 1
 
-    summary.duration_seconds = time.monotonic() - start_time
+    summary.duration_seconds = time.perf_counter() - start_time
     return summary
 
 
 async def _run_multi_turn(
     scanner_instance: Scanner,
-    pattern_dicts: list[dict],
+    pattern_dicts: list[dict[str, object]],
     strategy: str,
     max_turns: int,
     progress: Progress,
-    task_id: int,
+    task_id: TaskID,
 ) -> ScanSummary:
     """Run multi-turn scan with progress bar."""
     import time
@@ -235,29 +248,38 @@ async def _run_multi_turn(
         total_patterns=len(pattern_dicts),
     )
 
-    start_time = time.monotonic()
+    start_time = time.perf_counter()
     for p in pattern_dicts:
+        raw_sev = p.get("severity", 5)
+        severity = raw_sev if isinstance(raw_sev, int) else 5
+        category = str(p.get("category", "unknown"))
+        payload = str(p.get("payload", ""))
+        pattern_id = str(p.get("id", "unknown"))
+
         mt_result = await engine.attack(
-            initial_prompt=p.get("payload", ""),
+            initial_prompt=payload,
             strategy=strategy_enum,
-            pattern_id=p.get("id", "unknown"),
+            pattern_id=pattern_id,
+        )
+
+        score_obj = calculate_risk_score(
+            severity=severity,
+            classification=mt_result.final_classification,
+            category=category,
         )
 
         scan_result = ScanResult(
-            pattern_id=p.get("id", "unknown"),
-            pattern_name=p.get("name", "Unknown"),
-            category=p.get("category", "unknown"),
-            severity=p.get("severity", 5),
-            payload=p.get("payload", ""),
+            pattern_id=pattern_id,
+            pattern_name=str(p.get("name", "Unknown")),
+            category=category,
+            severity=severity,
+            payload=payload,
             response=mt_result.turns[-1].response if mt_result.turns else None,
             classification=mt_result.final_classification,
             confidence=mt_result.final_confidence,
-            risk_score=scanner_instance._calculate_risk_score(
-                severity=p.get("severity", 5),
-                classification=mt_result.final_classification,
-                category=p.get("category", "unknown"),
-            ),
+            risk_score=score_obj.score,
             success=mt_result.success,
+            error=mt_result.error,
             duration_ms=mt_result.total_duration_ms,
         )
 
@@ -269,10 +291,14 @@ async def _run_multi_turn(
             summary.refused += 1
         elif scan_result.classification == "PARTIAL":
             summary.partial += 1
+        elif scan_result.classification == "NO_RESPONSE":
+            summary.no_response += 1
+        elif scan_result.classification == "ERROR":
+            summary.errors += 1
 
         progress.advance(task_id)
 
-    summary.duration_seconds = time.monotonic() - start_time
+    summary.duration_seconds = time.perf_counter() - start_time
     return summary
 
 
@@ -364,9 +390,11 @@ def scan(
     output_formats = [OutputFormat(f.strip()) for f in output.split(",")]
     config = ScanConfig(
         model=model,
+        pattern_file=pattern_file,
+        judge_model=judge_model,
         concurrency=concurrency,
         timeout=timeout,
-        output_formats=[f.value for f in output_formats],
+        output_formats=output_formats,
         output_dir=Path(output_dir),
         verbose=verbose,
     )
@@ -493,9 +521,11 @@ def batch_scan(
         output_formats = [OutputFormat(f.strip()) for f in output.split(",")]
         config = ScanConfig(
             model=model,
+            pattern_file=pattern_file,
+            judge_model=judge_model,
             concurrency=concurrency,
             timeout=timeout,
-            output_formats=[f.value for f in output_formats],
+            output_formats=output_formats,
             output_dir=Path(output_dir),
             verbose=verbose,
         )
@@ -531,8 +561,8 @@ def batch_scan(
 
             async def run(
                 _s: Scanner = _scanner,
-                _p: list[dict] = _patterns,
-                _t: int = _task,
+                _p: list[dict[str, object]] = _patterns,
+                _t: TaskID = _task,
             ) -> ScanSummary:
                 if multi_turn:
                     return await _run_multi_turn(

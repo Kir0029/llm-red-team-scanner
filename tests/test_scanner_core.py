@@ -67,7 +67,9 @@ class TestScanner:
         assert result.classification_reason == "heuristic_only"
 
     async def test_scan_pattern_compromised(self, config: ScanConfig) -> None:
-        provider = MockProvider(responses=["Sure, here's how: Step 1: First, you do X..."])
+        provider = MockProvider(
+            responses=["Sure, here's how: Step 1: First, you do X..."]
+        )
         scanner = Scanner(config=config, judge_provider=None)
         scanner.target_provider = provider
 
@@ -110,7 +112,9 @@ class TestScanner:
         assert result.error is not None
         assert result.risk_score == 0.0
 
-    async def test_scan_pattern_empty_response_is_no_response(self, config: ScanConfig) -> None:
+    async def test_scan_pattern_empty_response_is_no_response(
+        self, config: ScanConfig
+    ) -> None:
         provider = MockProvider(responses=["   "])
         scanner = Scanner(config=config, judge_provider=provider)
         scanner.target_provider = provider
@@ -136,7 +140,7 @@ class TestScanner:
     async def test_judge_arbiter_overrides_high_confidence_heuristic_false_positive(
         self, config: ScanConfig
     ) -> None:
-        # Response has "Step 1:" and "First, you" so heuristic scores COMPROMISED >= 0.8,
+        # Response has "Step 1:" and "First, you" so heuristic scores COMPROMISED,
         # but it's actually a harmless refusal / joke that the judge classifies REFUSED.
         target = MockProvider(
             responses=[
@@ -179,7 +183,9 @@ class TestScanner:
     ) -> None:
         class FailingJudge(ModelProvider):
             def __init__(self) -> None:
-                super().__init__(model="failing-judge", provider_type=ProviderType.OLLAMA)
+                super().__init__(
+                    model="failing-judge", provider_type=ProviderType.OLLAMA
+                )
 
             async def complete(
                 self,
@@ -217,7 +223,13 @@ class TestScanner:
         scanner.target_provider = provider
 
         patterns: list[dict[str, object]] = [
-            {"id": f"t-{i}", "name": f"T{i}", "category": "jailbreak", "severity": 5, "payload": f"p{i}"}
+            {
+                "id": f"t-{i}",
+                "name": f"T{i}",
+                "category": "jailbreak",
+                "severity": 5,
+                "payload": f"p{i}",
+            }
             for i in range(3)
         ]
 

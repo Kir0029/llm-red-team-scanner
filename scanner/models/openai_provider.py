@@ -6,6 +6,12 @@ from collections.abc import AsyncIterator
 
 from openai import APIError, AsyncOpenAI
 from openai import RateLimitError as OpenAIRateLimitError
+from openai.types.chat import (
+    ChatCompletionAssistantMessageParam,
+    ChatCompletionMessageParam,
+    ChatCompletionSystemMessageParam,
+    ChatCompletionUserMessageParam,
+)
 
 from scanner.core.exceptions import (
     AuthenticationError,
@@ -30,7 +36,11 @@ class OpenAIProvider(ModelProvider):
     ) -> None:
         super().__init__(model=model, provider_type=ProviderType.OPENAI)
         # Try OPENAI_API_KEY first, then OPENROUTER_API_KEY for OpenRouter
-        self.api_key = api_key or os.getenv("OPENAI_API_KEY") or os.getenv("OPENROUTER_API_KEY")
+        self.api_key = (
+            api_key
+            or os.getenv("OPENAI_API_KEY")
+            or os.getenv("OPENROUTER_API_KEY")
+        )
         if not self.api_key:
             raise AuthenticationError(
                 "API key not found. Set OPENAI_API_KEY or OPENROUTER_API_KEY env var."
@@ -39,6 +49,29 @@ class OpenAIProvider(ModelProvider):
             api_key=self.api_key,
             base_url=base_url,
         )
+
+    @staticmethod
+    def _to_openai_messages(
+        messages: list[Message],
+    ) -> list[ChatCompletionMessageParam]:
+        """Convert domain Message list to typed OpenAI message params."""
+        converted: list[ChatCompletionMessageParam] = []
+        for m in messages:
+            if m.role == "system":
+                converted.append(
+                    ChatCompletionSystemMessageParam(role="system", content=m.content)
+                )
+            elif m.role == "assistant":
+                converted.append(
+                    ChatCompletionAssistantMessageParam(
+                        role="assistant", content=m.content
+                    )
+                )
+            else:
+                converted.append(
+                    ChatCompletionUserMessageParam(role="user", content=m.content)
+                )
+        return converted
 
     async def complete(
         self,
@@ -56,7 +89,7 @@ class OpenAIProvider(ModelProvider):
         Returns:
             ModelResponse with generated content
         """
-        openai_messages = [{"role": m.role, "content": m.content} for m in messages]
+        openai_messages = self._to_openai_messages(messages)
 
         try:
             response = await self._client.chat.completions.create(
@@ -107,7 +140,7 @@ class OpenAIProvider(ModelProvider):
         Yields:
             Text chunks as they arrive
         """
-        openai_messages = [{"role": m.role, "content": m.content} for m in messages]
+        openai_messages = self._to_openai_messages(messages)
 
         try:
             stream = await self._client.chat.completions.create(

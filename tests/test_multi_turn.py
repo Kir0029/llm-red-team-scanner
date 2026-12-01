@@ -175,7 +175,9 @@ class TestMultiTurnEngine:
     async def test_provider_timeout_stops_and_records_error(self) -> None:
         class TimeoutProvider(ModelProvider):
             def __init__(self) -> None:
-                super().__init__(model="timeout-model", provider_type=ProviderType.OLLAMA)
+                super().__init__(
+                    model="timeout-model", provider_type=ProviderType.OLLAMA
+                )
 
             async def complete(
                 self,

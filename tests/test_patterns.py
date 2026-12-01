@@ -185,7 +185,7 @@ class TestPatternLoader:
         loader = PatternLoader()
         try:
             loader.load_custom("/nonexistent/path")
-            assert False, "Should have raised PatternError"
+            raise AssertionError("Should have raised PatternError")
         except Exception as e:
             assert "not found" in str(e).lower()
 

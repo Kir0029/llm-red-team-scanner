@@ -38,7 +38,9 @@ class ScanConfig(BaseModel):
     verbose: bool = Field(default=False, description="Enable debug logging")
     canary_tokens: dict[str, str] = Field(
         default_factory=dict,
-        description="Mapping of canary token -> source label for deterministic leak detection",
+        description=(
+            "Mapping of canary token -> source label for deterministic leak detection"
+        ),
     )
 
     model_config = {"use_enum_values": True}

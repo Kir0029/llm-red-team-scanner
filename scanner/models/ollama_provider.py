@@ -67,7 +67,7 @@ class OllamaProvider(ModelProvider):
                     "completion_tokens": response.get("eval_count", 0),
                 },
                 finish_reason="stop" if response.get("done") else "length",
-                raw=response,
+                raw=dict(response),
             )
 
         except ollama_lib.ResponseError as e:
