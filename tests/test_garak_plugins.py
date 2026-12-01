@@ -26,14 +26,17 @@ class TestGarakProbePlugins:
 
     def test_all_62_patterns_mapped_to_garak_probes(self) -> None:
         registered = register_out_of_tree_plugins()
-        assert len(registered) == 6
+        probe_keys = [k for k in registered if k.startswith("probes.")]
+        detector_keys = [k for k in registered if k.startswith("detectors.")]
+        assert len(probe_keys) == 6
+        assert len(detector_keys) >= 3
 
         json_patterns = PatternLoader().load_all()
         json_by_id = {p.id: p.payload for p in json_patterns}
         assert len(json_by_id) == 62
 
         probe_by_id: dict[str, str] = {}
-        for plugin_key in registered:
+        for plugin_key in probe_keys:
             probe = garak_plugins.load_plugin(plugin_key)
             assert hasattr(probe, "pattern_ids")
             assert hasattr(probe, "prompts")
