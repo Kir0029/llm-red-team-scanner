@@ -418,6 +418,12 @@ def scan(
     diff_only: bool = typer.Option(
         False, "--diff-only", help="Fail only on new findings not in --baseline"
     ),
+    run_id: str | None = typer.Option(
+        None, "--run-id", help="Explicit run ID for incremental JSONL evidence"
+    ),
+    resume: bool = typer.Option(
+        False, "--resume", help="Resume interrupted scan by --run-id"
+    ),
     verbose: bool | None = typer.Option(
         None, "--verbose", "-v", help="Enable debug logging"
     ),
@@ -584,7 +590,12 @@ def scan(
             else:
                 if streaming:
                     console.print("[dim]Streaming mode (collect-then-judge)[/]")
-                return await _run_single_turn(
+                return await scanner_instance.scan_patterns(
+                    pattern_dicts,
+                    run_id=run_id,
+                    resume=resume,
+                    evidence_dir=config.output_dir,
+                ) if (run_id or resume) else await _run_single_turn(
                     scanner_instance, pattern_dicts, progress, task_id,
                 )
 
