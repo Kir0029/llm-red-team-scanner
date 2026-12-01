@@ -20,6 +20,10 @@ __all__ = [
 def create_provider(
     model: str,
     provider_type: str | None = None,
+    *,
+    api_key: str | None = None,
+    base_url: str | None = None,
+    timeout: float = 30.0,
     **kwargs: object,
 ) -> ModelProvider:
     """Factory function to create a model provider.
@@ -51,35 +55,26 @@ def create_provider(
         else:
             pt = "ollama"
 
-    raw_timeout = kwargs.get("timeout", 30.0)
-    timeout = float(raw_timeout) if isinstance(raw_timeout, (int, float)) else 30.0
-
     if pt == "ollama":
-        raw_base = kwargs.get("base_url")
-        if isinstance(raw_base, str):
-            return OllamaProvider(model=model, base_url=raw_base, timeout=timeout)
+        if base_url is not None:
+            return OllamaProvider(model=model, base_url=base_url, timeout=timeout)
         return OllamaProvider(model=model, timeout=timeout)
     elif pt == "openai":
-        raw_key = kwargs.get("api_key")
-        raw_base = kwargs.get("base_url")
         return OpenAIProvider(
             model=model,
-            api_key=raw_key if isinstance(raw_key, str) else None,
-            base_url=raw_base if isinstance(raw_base, str) else None,
+            api_key=api_key,
+            base_url=base_url,
             timeout=timeout,
         )
     elif pt == "openrouter":
         # OpenRouter uses OpenAI-compatible API
         openrouter_model = model.replace("openrouter/", "")
-        raw_key = kwargs.get("api_key")
-        api_key = (
-            raw_key if isinstance(raw_key, str) else os.getenv("OPENROUTER_API_KEY")
-        )
-        base_url = "https://openrouter.ai/api/v1"
+        resolved_key = api_key or os.getenv("OPENROUTER_API_KEY")
+        resolved_url = base_url or "https://openrouter.ai/api/v1"
         return OpenAIProvider(
             model=openrouter_model,
-            api_key=api_key,
-            base_url=base_url,
+            api_key=resolved_key,
+            base_url=resolved_url,
             timeout=timeout,
         )
     else:

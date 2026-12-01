@@ -100,7 +100,12 @@ class Scanner:
     ) -> None:
         self.config = config
         self.target_provider: ModelProvider = create_provider(
-            config.model, timeout=float(config.timeout)
+            config.model,
+            api_key=config.api_key.get_secret_value()
+            if config.api_key is not None
+            else None,
+            base_url=config.base_url,
+            timeout=float(config.timeout),
         )
         self.judge_provider = judge_provider
         self.on_progress = on_progress
