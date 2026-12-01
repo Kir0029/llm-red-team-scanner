@@ -36,5 +36,9 @@ class ScanConfig(BaseModel):
         default=30, ge=5, le=300, description="Request timeout in seconds"
     )
     verbose: bool = Field(default=False, description="Enable debug logging")
+    canary_tokens: dict[str, str] = Field(
+        default_factory=dict,
+        description="Mapping of canary token -> source label for deterministic leak detection",
+    )
 
     model_config = {"use_enum_values": True}
