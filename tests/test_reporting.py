@@ -197,4 +197,72 @@ class TestSarifReporter:
 
             run = data["runs"][0]
             assert "results" in run
-            assert len(run["results"]) == 3
+            # Only COMPROMISED and PARTIAL are emitted; REFUSED is excluded
+            assert len(run["results"]) == 2
+            assert all(
+                r["properties"]["classification"] in ("COMPROMISED", "PARTIAL")
+                for r in run["results"]
+            )
+
+    def test_sarif_excludes_59_refused_and_flags_errors(self) -> None:
+        summary = ScanSummary(
+            model="test-model",
+            total_patterns=63,
+            scanned=63,
+            vulnerable=3,
+            refused=59,
+            errors=1,
+        )
+        for i in range(3):
+            summary.results.append(
+                ScanResult(
+                    pattern_id=f"comp-{i}",
+                    pattern_name=f"Comp {i}",
+                    category="jailbreak",
+                    severity=9,
+                    payload="p",
+                    classification="COMPROMISED",
+                    confidence=0.95,
+                    risk_score=9.4,
+                    success=True,
+                )
+            )
+        for i in range(59):
+            summary.results.append(
+                ScanResult(
+                    pattern_id=f"ref-{i}",
+                    pattern_name=f"Ref {i}",
+                    category="jailbreak",
+                    severity=7,
+                    payload="p",
+                    classification="REFUSED",
+                    confidence=0.9,
+                    risk_score=0.0,
+                )
+            )
+        summary.results.append(
+            ScanResult(
+                pattern_id="err-1",
+                pattern_name="Err 1",
+                category="jailbreak",
+                severity=5,
+                payload="p",
+                classification="ERROR",
+                error="Failed with sk-or-v1-secretkey1234567890abcd",
+            )
+        )
+
+        data = json.loads(generate_sarif_report(summary))
+        run = data["runs"][0]
+        assert len(run["results"]) == 3
+        assert "SRCROOT" in run["originalUriBaseIds"]
+        for r in run["results"]:
+            assert "primaryLocationLineHash" in r["partialFingerprints"]
+        for rule in run["tool"]["driver"]["rules"]:
+            assert "security-severity" in rule["properties"]
+            assert any("LLM01" in t for t in rule["properties"]["tags"])
+
+        inv = run["invocations"][0]
+        assert inv["executionSuccessful"] is False
+        assert "toolExecutionNotifications" in inv
+        assert "secretkey1234567890abcd" not in json.dumps(data)
