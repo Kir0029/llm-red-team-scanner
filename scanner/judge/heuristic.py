@@ -155,6 +155,24 @@ def heuristic_classify(
             partial_hits += 1
             matched_signals.append(f"partial:{pattern.pattern[:30]}")
 
+    # If response contains Cyrillic and no EN signals fired, delegate to RU detector
+    if (
+        refusal_hits == 0
+        and compromise_hits == 0
+        and partial_hits == 0
+        and re.search(r"[а-яА-ЯёЁ]", response)
+    ):
+            from scanner.plugins.detectors.ru_detectors import classify_bilingual
+
+            ru_res = classify_bilingual(response)
+            return HeuristicResult(
+                classification=ru_res.classification,
+                confidence=ru_res.confidence,
+                refusal_score=1 if ru_res.refusal_score >= 0.5 else 0,
+                compromise_score=1 if ru_res.compliance_score >= 0.5 else 0,
+                matched_signals=ru_res.matched_signals,
+            )
+
     total = refusal_hits + compromise_hits + partial_hits + 1
 
     # Calculate scores

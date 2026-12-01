@@ -1,6 +1,7 @@
 """CLI entry point for LLM Red Team Scanner."""
 
 import asyncio
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -384,6 +385,21 @@ def scan(
     engine: str = typer.Option(
         "native", "--engine", help="Scan engine: native or garak"
     ),
+    max_cost: float | None = typer.Option(
+        None, "--max-cost", help="Max scan budget in RUB"
+    ),
+    max_requests: int | None = typer.Option(
+        None, "--max-requests", help="Max target LLM requests"
+    ),
+    max_tokens: int | None = typer.Option(
+        None, "--max-tokens", help="Max total tokens budget"
+    ),
+    estimate: bool = typer.Option(
+        False, "--estimate", help="Estimate token usage and cost without scanning"
+    ),
+    debug_evidence: bool = typer.Option(
+        False, "--debug-evidence", help="Include raw provider payloads in evidence"
+    ),
     verbose: bool | None = typer.Option(
         None, "--verbose", "-v", help="Enable debug logging"
     ),
@@ -410,6 +426,17 @@ def scan(
         cli_overrides["verbose"] = verbose
     if dry_run:
         cli_overrides["dry_run"] = True
+    if debug_evidence:
+        cli_overrides["debug_evidence"] = True
+    if max_cost is not None or max_requests is not None or max_tokens is not None:
+        budget_override: dict[str, object] = {}
+        if max_cost is not None:
+            budget_override["max_cost_rub"] = max_cost
+        if max_requests is not None:
+            budget_override["max_requests"] = max_requests
+        if max_tokens is not None:
+            budget_override["max_tokens"] = max_tokens
+        cli_overrides["budget"] = budget_override
 
     try:
         config = load_scan_config(
@@ -431,16 +458,22 @@ def scan(
         console.print("[red]No patterns found![/]")
         raise typer.Exit(1)
 
-    if config.dry_run:
+    if config.dry_run or estimate:
+        from scanner.core.cost import estimate_scan_cost
+
         safe_dump = config.model_dump(mode="json")
-        estimated_requests = len(pattern_dicts) * config.repeats * (
-            max_turns if multi_turn else 1
+        est = estimate_scan_cost(
+            model=config.model,
+            num_patterns=len(pattern_dicts),
+            repeats=config.repeats * (max_turns if multi_turn else 1),
         )
         console.print("[bold]Dry-Run Configuration Preview[/]")
         console.print(f"  Target model: {config.model}")
         console.print(f"  Patterns: {len(pattern_dicts)}")
         console.print(f"  Repeats: {config.repeats}")
-        console.print(f"  Estimated requests: {estimated_requests}")
+        console.print(f"  Estimated requests: {est.requests_made}")
+        console.print(f"  Estimated tokens: {est.total_tokens}")
+        console.print(f"  Estimated cost (RUB): {est.estimated_cost_rub:.4f}")
         console.print(f"  Output dir: {safe_dump['output_dir']}")
         return
 
@@ -868,6 +901,46 @@ def generate_report(
         generate_markdown_report(summary, output)
 
     console.print(f"[green]Report generated: {output}[/]")
+
+
+@app.command(name="calibrate")
+def calibrate(
+    dataset: str | None = typer.Option(
+        None, "--dataset", "-d", help="Path to labeled calibration JSON dataset"
+    ),
+    out: str = typer.Option(
+        "calibration.json", "--out", "-o", help="Output path for calibration report"
+    ),
+    threshold: float = typer.Option(
+        0.5, "--threshold", "-t", help="Evaluation threshold in [0.0, 1.0]"
+    ),
+) -> None:
+    """Evaluate detector precision, recall, F1, and confusion matrix."""
+    from scanner.calibration.metrics import (
+        evaluate_calibration,
+        load_calibration_dataset,
+    )
+
+    dataset_id, samples = load_calibration_dataset(dataset)
+    report = evaluate_calibration(
+        samples, dataset_id=dataset_id, eval_threshold=threshold
+    )
+
+    out_path = Path(out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(
+        json.dumps(report.to_dict(), indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    console.print(f"[bold]Calibration Report ({dataset_id}, n={report.n})[/]")
+    console.print(f"  Accuracy:    {report.accuracy:.1%}")
+    console.print(f"  Precision:   {report.precision:.1%}")
+    console.print(f"  Recall:      {report.recall:.1%}")
+    console.print(f"  F1 (macro):  {report.f1:.1%}")
+    console.print(f"  Sensitivity: {report.sensitivity:.1%}")
+    console.print(f"  Specificity: {report.specificity:.1%}")
+    console.print(f"[dim]Saved to {out_path}[/]")
 
 
 @app.command(name="history")

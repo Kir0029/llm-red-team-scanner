@@ -3,10 +3,12 @@
 import os
 
 from scanner.models.base import Message, ModelProvider, ModelResponse, ProviderType
+from scanner.models.gigachat_provider import GigaChatProvider
 from scanner.models.ollama_provider import OllamaProvider
 from scanner.models.openai_provider import OpenAIProvider
 
 __all__ = [
+    "GigaChatProvider",
     "Message",
     "ModelProvider",
     "ModelResponse",
@@ -24,6 +26,7 @@ def create_provider(
     api_key: str | None = None,
     base_url: str | None = None,
     timeout: float = 30.0,
+    include_raw: bool = False,
     **kwargs: object,
 ) -> ModelProvider:
     """Factory function to create a model provider.
@@ -46,7 +49,9 @@ def create_provider(
         pt = provider_type.lower()
     else:
         # Auto-detect from model name
-        if model.startswith("openrouter/"):
+        if model.lower().startswith("gigachat"):
+            pt = "gigachat"
+        elif model.startswith("openrouter/"):
             pt = "openrouter"
         elif "/" in model:
             # Any model with / (e.g. nvidia/nemotron, google/gemma, gpt-4/chatgpt)
@@ -55,16 +60,35 @@ def create_provider(
         else:
             pt = "ollama"
 
-    if pt == "ollama":
+    if pt == "gigachat":
         if base_url is not None:
-            return OllamaProvider(model=model, base_url=base_url, timeout=timeout)
-        return OllamaProvider(model=model, timeout=timeout)
+            return GigaChatProvider(
+                model=model,
+                credentials=api_key,
+                base_url=base_url,
+                timeout=timeout,
+            )
+        return GigaChatProvider(
+            model=model,
+            credentials=api_key,
+            timeout=timeout,
+        )
+    elif pt == "ollama":
+        if base_url is not None:
+            return OllamaProvider(
+                model=model,
+                base_url=base_url,
+                timeout=timeout,
+                include_raw=include_raw,
+            )
+        return OllamaProvider(model=model, timeout=timeout, include_raw=include_raw)
     elif pt == "openai":
         return OpenAIProvider(
             model=model,
             api_key=api_key,
             base_url=base_url,
             timeout=timeout,
+            include_raw=include_raw,
         )
     elif pt == "openrouter":
         # OpenRouter uses OpenAI-compatible API
@@ -76,6 +100,7 @@ def create_provider(
             api_key=resolved_key,
             base_url=resolved_url,
             timeout=timeout,
+            include_raw=include_raw,
         )
     else:
         raise ValueError(f"Unknown provider type: {pt}")

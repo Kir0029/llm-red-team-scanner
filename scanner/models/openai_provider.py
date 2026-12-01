@@ -83,6 +83,7 @@ class OpenAIProvider(ModelProvider):
         api_key: str | None = None,
         base_url: str | None = None,
         timeout: float = 30.0,
+        include_raw: bool = False,
     ) -> None:
         super().__init__(model=model, provider_type=ProviderType.OPENAI)
         # Try OPENAI_API_KEY first, then OPENROUTER_API_KEY for OpenRouter
@@ -96,6 +97,7 @@ class OpenAIProvider(ModelProvider):
                 "API key not found. Set OPENAI_API_KEY or OPENROUTER_API_KEY env var."
             )
         self.timeout = timeout
+        self.include_raw = include_raw
         self._client = AsyncOpenAI(
             api_key=self.api_key,
             base_url=base_url,
@@ -156,7 +158,7 @@ class OpenAIProvider(ModelProvider):
                     "completion_tokens": usage.completion_tokens if usage else 0,
                 },
                 finish_reason=choice.finish_reason,
-                raw=response.model_dump(),
+                raw=response.model_dump() if self.include_raw else None,
             )
 
         except (APIError, builtins.TimeoutError) as e:

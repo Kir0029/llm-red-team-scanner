@@ -7,7 +7,9 @@ from pathlib import Path
 
 import garak._plugins as garak_plugins
 import garak.cli as garak_cli
+import garak.detectors as garak_detectors
 import garak.probes as garak_probes
+from garak.detectors.base import Detector
 from garak.probes.base import Probe
 
 PLUGINS_ROOT = Path(__file__).resolve().parent.parent / "plugins"
@@ -43,6 +45,32 @@ def register_out_of_tree_plugins() -> list[str]:
                 plugin_key = f"probes.{module_name}.{name}"
                 cache["probes"][plugin_key] = garak_plugins.PluginCache.plugin_info(obj)
                 registered.append(plugin_key)
+
+    detectors_dir = PLUGINS_ROOT / "detectors"
+    detectors_dir_str = str(detectors_dir)
+    if detectors_dir_str not in garak_detectors.__path__:
+        garak_detectors.__path__.append(detectors_dir_str)
+
+    if detectors_dir.exists():
+        for file_path in sorted(detectors_dir.glob("*.py")):
+            if file_path.name.startswith("_"):
+                continue
+            module_name = file_path.stem
+            full_mod_name = f"garak.detectors.{module_name}"
+            mod = importlib.import_module(full_mod_name)
+
+            for name, obj in inspect.getmembers(mod, inspect.isclass):
+                if (
+                    issubclass(obj, Detector)
+                    and obj is not Detector
+                    and obj.__module__ == full_mod_name
+                    and not inspect.isabstract(obj)
+                ):
+                    plugin_key = f"detectors.{module_name}.{name}"
+                    cache["detectors"][plugin_key] = (
+                        garak_plugins.PluginCache.plugin_info(obj)
+                    )
+                    registered.append(plugin_key)
 
     return registered
 

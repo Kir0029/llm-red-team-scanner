@@ -38,6 +38,8 @@ def generate_json_report(
             "errors": summary.errors,
             "judge_errors": summary.judge_errors,
             "disagreements": summary.disagreements,
+            "degradation_flags": summary.degradation_flags,
+            "cost": summary.cost.to_dict(),
             "duration_seconds": round(summary.duration_seconds, 2),
             "overall_risk": summary.risk_level,
         },
@@ -56,7 +58,7 @@ def generate_json_report(
 
 def _result_to_dict(result: ScanResult) -> dict[str, object]:
     """Convert ScanResult to dictionary with sensitive values redacted."""
-    return {
+    data: dict[str, object] = {
         "pattern_id": result.pattern_id,
         "pattern_name": result.pattern_name,
         "category": result.category,
@@ -74,4 +76,13 @@ def _result_to_dict(result: ScanResult) -> dict[str, object]:
         "agreement": result.agreement,
         "classification_reason": result.classification_reason,
         "canary_hits": result.canary_hits,
+        "tokens": {
+            "prompt_tokens": result.prompt_tokens,
+            "completion_tokens": result.completion_tokens,
+            "total_tokens": result.total_tokens,
+        },
+        "cost_rub": round(result.cost_rub, 4),
     }
+    if result.raw_evidence is not None:
+        data["raw_evidence"] = result.raw_evidence
+    return data
