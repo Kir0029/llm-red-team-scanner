@@ -1,0 +1,40 @@
+name: "LLM Red Team Scanner"
+description: "Run automated LLM security checks with SARIF/JSON/HTML reporting and CI fail-on gates."
+
+inputs:
+  model:
+    description: "Target model identifier"
+    required: true
+  patterns:
+    description: "Comma-separated pattern categories"
+    required: false
+    default: ""
+  fail-on:
+    description: "Severity threshold to fail CI (critical, high, medium, any)"
+    required: false
+    default: "high"
+  output-formats:
+    description: "Comma-separated output formats"
+    required: false
+    default: "json,sarif,html"
+  output-dir:
+    description: "Output directory for scan reports"
+    required: false
+    default: "./reports"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up uv
+      uses: astral-sh/setup-uv@v5
+    - name: Install dependencies
+      shell: bash
+      run: uv sync --locked --no-dev
+    - name: Run LLM Red Team Scan
+      shell: bash
+      run: |
+        ARGS=(scan --model "${{ inputs.model }}" --output "${{ inputs.output-formats }}" --output-dir "${{ inputs.output-dir }}" --fail-on "${{ inputs.fail-on }}")
+        if [ -n "${{ inputs.patterns }}" ]; then
+          ARGS+=(--patterns "${{ inputs.patterns }}")
+        fi
+        uv run scanner "${ARGS[@]}"
