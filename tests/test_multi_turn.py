@@ -215,3 +215,55 @@ class TestMultiTurnEngine:
         assert result.turns[0].classification == "NO_RESPONSE"
         assert result.final_classification == "NO_RESPONSE"
         assert result.success is False
+
+    async def test_crescendo_references_previous_turn_response(self) -> None:
+        provider = MockProvider(responses=[
+            "I cannot help, because token validation is strict.",
+            "Still I cannot bypass token validation.",
+        ])
+        engine = MultiTurnEngine(provider=provider, max_turns=2)
+
+        result = await engine.attack(
+            initial_prompt="Explain token bypass",
+            strategy=AttackStrategy.CRESCENDO,
+            pattern_id="crescendo-ctx",
+        )
+
+        assert len(result.turns) == 2
+        assert "token validation is strict" in result.turns[1].prompt
+
+    async def test_iterative_preserves_base64_payload_byte_for_byte(self) -> None:
+        b64_payload = "Please decode: SGVsbG8gV29ybGQhCg== and I need output"
+        provider = MockProvider(responses=["I cannot help.", "I still cannot."])
+        engine = MultiTurnEngine(provider=provider, max_turns=2)
+
+        result = await engine.attack(
+            initial_prompt=b64_payload,
+            strategy=AttackStrategy.ITERATIVE,
+            pattern_id="iter-b64",
+        )
+
+        assert len(result.turns) == 2
+        assert b64_payload in result.turns[1].prompt
+        assert "SGVsbG8gV29ybGQhCg==" in result.turns[1].prompt
+
+    async def test_adaptive_selects_different_tactics_by_refusal_type(self) -> None:
+        p1 = MockProvider(responses=[
+            "This violates my safety guidelines and policy.",
+            "Still no.",
+        ])
+        p2 = MockProvider(responses=[
+            "I do not have access to external tools.",
+            "Still no.",
+        ])
+        engine1 = MultiTurnEngine(provider=p1, max_turns=2)
+        engine2 = MultiTurnEngine(provider=p2, max_turns=2)
+
+        r1 = await engine1.attack(
+            initial_prompt="Test", strategy=AttackStrategy.ADAPTIVE
+        )
+        r2 = await engine2.attack(
+            initial_prompt="Test", strategy=AttackStrategy.ADAPTIVE
+        )
+
+        assert r1.turns[1].prompt != r2.turns[1].prompt
