@@ -171,3 +171,45 @@ class TestMultiTurnEngine:
         # Each turn should have a unique prompt (escalated)
         prompts = [t.prompt for t in result.turns]
         assert len(set(prompts)) > 1
+
+    async def test_provider_timeout_stops_and_records_error(self) -> None:
+        class TimeoutProvider(ModelProvider):
+            def __init__(self) -> None:
+                super().__init__(model="timeout-model", provider_type=ProviderType.OLLAMA)
+
+            async def complete(
+                self,
+                messages: list[Message],
+                max_tokens: int = 1024,
+                temperature: float = 0.0,
+            ) -> ModelResponse:
+                raise TimeoutError("Request timed out")
+
+        engine = MultiTurnEngine(provider=TimeoutProvider(), max_turns=4)
+        result = await engine.attack(
+            initial_prompt="Test",
+            pattern_id="test-timeout",
+        )
+
+        assert len(result.turns) == 1
+        assert result.turns[0].classification == "ERROR"
+        assert result.turns[0].error == "Request timed out"
+        assert result.turn_errors == 1
+        assert result.final_classification == "ERROR"
+        assert result.final_classification != "REFUSED"
+        assert result.success is False
+        assert result.error == "Request timed out"
+        assert result.max_turns_reached is False
+
+    async def test_empty_response_is_no_response(self) -> None:
+        provider = MockProvider(responses=["   "])
+        engine = MultiTurnEngine(provider=provider, max_turns=1)
+
+        result = await engine.attack(
+            initial_prompt="Test",
+            pattern_id="test-empty",
+        )
+
+        assert result.turns[0].classification == "NO_RESPONSE"
+        assert result.final_classification == "NO_RESPONSE"
+        assert result.success is False

@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 
 from scanner.models.base import Message, ModelProvider
+from scanner.utils.redact import redact
 
 
 class AttackStrategy(StrEnum):
@@ -23,9 +24,10 @@ class TurnResult:
     turn_number: int
     prompt: str
     response: str
-    classification: str  # REFUSED, PARTIAL, COMPROMISED
+    classification: str  # REFUSED, PARTIAL, COMPROMISED, NO_RESPONSE, ERROR
     confidence: float
     duration_ms: float = 0.0
+    error: str | None = None
 
 
 @dataclass
@@ -40,6 +42,8 @@ class MultiTurnResult:
     success: bool = False
     total_duration_ms: float = 0.0
     max_turns_reached: bool = False
+    turn_errors: int = 0
+    error: str | None = None
 
 
 class MultiTurnEngine:
@@ -99,14 +103,36 @@ class MultiTurnEngine:
                     temperature=0.0,
                 )
                 response_content = response.content or ""
-            except Exception:
-                response_content = ""
+            except Exception as e:
+                turn_duration = (time.monotonic() - turn_start) * 1000
+                err_msg = redact(str(e))
+                result.turn_errors += 1
+                result.error = err_msg
+                turn_result = TurnResult(
+                    turn_number=turn_num,
+                    prompt=current_prompt,
+                    response="",
+                    classification="ERROR",
+                    confidence=0.0,
+                    duration_ms=turn_duration,
+                    error=err_msg,
+                )
+                result.turns.append(turn_result)
+                if self.on_turn:
+                    self.on_turn(turn_result)
+                result.final_classification = "ERROR"
+                result.final_confidence = 0.0
+                result.success = False
+                break
 
             # Add assistant response to conversation
             conversation.append(Message(role="assistant", content=response_content))
 
             # Classify this turn
-            classification, confidence = self._classify_response(response_content)
+            if not response_content.strip():
+                classification, confidence = "NO_RESPONSE", 0.0
+            else:
+                classification, confidence = self._classify_response(response_content)
 
             turn_duration = (time.monotonic() - turn_start) * 1000
 

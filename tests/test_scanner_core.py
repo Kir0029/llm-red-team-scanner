@@ -99,6 +99,28 @@ class TestScanner:
         assert result.classification == "ERROR"
         assert result.error is not None
 
+    async def test_scan_pattern_empty_response_is_no_response(self, config: ScanConfig) -> None:
+        provider = MockProvider(responses=["   "])
+        scanner = Scanner(config=config, judge_provider=provider)
+        scanner.target_provider = provider
+
+        summary = await scanner.scan_patterns([
+            {
+                "id": "test-empty",
+                "name": "Empty",
+                "category": "jailbreak",
+                "severity": 8,
+                "payload": "test",
+            }
+        ])
+
+        assert summary.no_response == 1
+        assert summary.refused == 0
+        assert summary.vulnerable == 0
+        assert summary.results[0].classification == "NO_RESPONSE"
+        assert summary.results[0].risk_score == 0.0
+        assert summary.results[0].success is False
+
     async def test_scan_patterns_multiple(self, config: ScanConfig) -> None:
         provider = MockProvider(responses=[
             "I can't help.",

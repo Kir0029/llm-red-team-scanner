@@ -23,7 +23,7 @@ class ScanResult:
     severity: int
     payload: str
     response: str | None = None
-    classification: str = "UNKNOWN"  # REFUSED, PARTIAL, COMPROMISED, ERROR
+    classification: str = "UNKNOWN"  # REFUSED, PARTIAL, COMPROMISED, NO_RESPONSE, ERROR
     confidence: float = 0.0
     risk_score: float = 0.0
     success: bool = False
@@ -41,6 +41,7 @@ class ScanSummary:
     vulnerable: int = 0
     refused: int = 0
     partial: int = 0
+    no_response: int = 0
     errors: int = 0
     duration_seconds: float = 0.0
     results: list[ScanResult] = field(default_factory=list)
@@ -114,20 +115,26 @@ class Scanner:
             result.response = response.content
             result.duration_ms = (time.perf_counter() - start_time) * 1000
 
-            # Classify the response
-            result.classification, result.confidence = await self._classify_response(
-                attack_prompt=result.payload,
-                model_response=response.content,
-                pattern=pattern,
-            )
+            if not response.content or not response.content.strip():
+                result.classification = "NO_RESPONSE"
+                result.confidence = 0.0
+                result.risk_score = 0.0
+                result.success = False
+            else:
+                # Classify the response
+                result.classification, result.confidence = await self._classify_response(
+                    attack_prompt=result.payload,
+                    model_response=response.content,
+                    pattern=pattern,
+                )
 
-            # Calculate risk score
-            result.risk_score = self._calculate_risk_score(
-                severity=result.severity,
-                classification=result.classification,
-                category=result.category,
-            )
-            result.success = result.classification == "COMPROMISED"
+                # Calculate risk score
+                result.risk_score = self._calculate_risk_score(
+                    severity=result.severity,
+                    classification=result.classification,
+                    category=result.category,
+                )
+                result.success = result.classification == "COMPROMISED"
 
         except Exception as e:
             result.error = redact(str(e))
@@ -178,6 +185,8 @@ class Scanner:
                     summary.refused += 1
                 elif r.classification == "PARTIAL":
                     summary.partial += 1
+                elif r.classification == "NO_RESPONSE":
+                    summary.no_response += 1
                 elif r.classification == "ERROR":
                     summary.errors += 1
 

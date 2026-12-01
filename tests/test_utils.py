@@ -2,7 +2,7 @@
 
 import pytest
 
-from scanner.core.exceptions import RateLimitError, TimeoutError
+from scanner.core.exceptions import ConfigurationError, RateLimitError, TimeoutError
 from scanner.utils.rate_limiter import RateLimiter
 from scanner.utils.retry import retry
 from scanner.utils.validators import (
@@ -96,6 +96,10 @@ class TestRetry:
         with pytest.raises(ValueError, match="Not retryable"):
             await value_error_func()
         assert call_count == 1
+
+    def test_invalid_max_attempts_raises_configuration_error(self) -> None:
+        with pytest.raises(ConfigurationError, match="max_attempts must be >= 1"):
+            retry(max_attempts=0)
 
 
 class TestValidators:
