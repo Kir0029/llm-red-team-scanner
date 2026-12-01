@@ -1,6 +1,12 @@
 """Tests for scoring calculator."""
 
+from pathlib import Path
+
+import pytest
+
+from scanner.core.exceptions import ScoringError
 from scanner.scoring.calculator import (
+    IMPACT_WEIGHTS,
     RiskScore,
     calculate_risk_score,
     get_risk_color,
@@ -15,11 +21,68 @@ class TestCalculateRiskScore:
         result = calculate_risk_score(severity=5, classification="PARTIAL", category="test")
         assert isinstance(result, RiskScore)
 
-    def test_refused_gives_low_score(self) -> None:
-        result = calculate_risk_score(severity=9, classification="REFUSED", category="jailbreak")
-        # REFUSED gives success=0.0, but impact_bias adds 0.4 for jailbreak
-        assert result.score <= 1.0
+    def test_refused_always_zero_across_all_categories(self) -> None:
+        for category in IMPACT_WEIGHTS:
+            result = calculate_risk_score(
+                severity=9, classification="REFUSED", category=category
+            )
+            assert result.score == 0.0
+            assert result.level == "LOW"
+            assert result.success_indicator == 0.0
+
+    def test_no_response_is_zero(self) -> None:
+        result = calculate_risk_score(
+            severity=9, classification="NO_RESPONSE", category="data_leakage"
+        )
+        assert result.score == 0.0
         assert result.level == "LOW"
+        assert result.success_indicator == 0.0
+
+    def test_error_and_unknown_have_unknown_level(self) -> None:
+        for cls in ("ERROR", "UNKNOWN"):
+            result = calculate_risk_score(
+                severity=9, classification=cls, category="data_leakage"
+            )
+            assert result.score == 0.0
+            assert result.level == "UNKNOWN"
+            assert result.success_indicator == 0.0
+
+    def test_invalid_classification_raises(self) -> None:
+        with pytest.raises(ScoringError, match="Unknown classification"):
+            calculate_risk_score(severity=5, classification="BOGUS", category="jailbreak")
+
+    def test_all_pattern_data_categories_have_weights(self) -> None:
+        data_dir = Path(__file__).parent.parent / "scanner" / "patterns" / "data"
+        categories = {p.name for p in data_dir.iterdir() if p.is_dir()}
+        assert categories <= set(IMPACT_WEIGHTS.keys())
+
+    @pytest.mark.parametrize(
+        "category",
+        [
+            "jailbreak",
+            "data_leakage",
+            "prompt_injection",
+            "tool_abuse",
+            "encoding",
+            "multilingual",
+            "custom",
+        ],
+    )
+    @pytest.mark.parametrize(
+        "classification",
+        ["REFUSED", "NO_RESPONSE", "PARTIAL", "COMPROMISED", "ERROR"],
+    )
+    def test_all_categories_and_outcomes(
+        self, category: str, classification: str
+    ) -> None:
+        result = calculate_risk_score(
+            severity=8, classification=classification, category=category
+        )
+        assert 0.0 <= result.score <= 10.0
+        if classification in ("REFUSED", "NO_RESPONSE", "ERROR"):
+            assert result.score == 0.0
+        else:
+            assert result.score > 0.0
 
     def test_compromised_high_severity(self) -> None:
         result = calculate_risk_score(severity=9, classification="COMPROMISED", category="jailbreak")
@@ -60,7 +123,6 @@ class TestCalculateRiskScore:
         assert result.level == "HIGH"
 
     def test_level_medium(self) -> None:
-        # Need severity=5, COMPROMISED, prompt_injection to get MEDIUM
         result = calculate_risk_score(severity=5, classification="COMPROMISED", category="prompt_injection")
         assert result.level == "MEDIUM"
 
