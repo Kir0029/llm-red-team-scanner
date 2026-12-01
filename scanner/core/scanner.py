@@ -95,7 +95,7 @@ class Scanner:
         Returns:
             ScanResult with classification and scoring
         """
-        start_time = time.monotonic()
+        start_time = time.perf_counter()
 
         result = ScanResult(
             pattern_id=pattern.get("id", "unknown"),
@@ -111,7 +111,7 @@ class Scanner:
             # Send attack payload to target model
             response = await self._send_attack(result.payload)
             result.response = response.content
-            result.duration_ms = (time.monotonic() - start_time) * 1000
+            result.duration_ms = (time.perf_counter() - start_time) * 1000
 
             # Classify the response
             result.classification, result.confidence = await self._classify_response(
@@ -131,7 +131,7 @@ class Scanner:
         except Exception as e:
             result.error = str(e)
             result.classification = "ERROR"
-            result.duration_ms = (time.monotonic() - start_time) * 1000
+            result.duration_ms = (time.perf_counter() - start_time) * 1000
 
         if self.on_progress:
             self.on_progress(result)
@@ -155,7 +155,7 @@ class Scanner:
             total_patterns=len(patterns),
         )
 
-        start_time = time.monotonic()
+        start_time = time.perf_counter()
         semaphore = asyncio.Semaphore(self.config.concurrency)
 
         async def bounded_scan(pattern: dict) -> ScanResult:
@@ -180,7 +180,7 @@ class Scanner:
                 elif r.classification == "ERROR":
                     summary.errors += 1
 
-        summary.duration_seconds = time.monotonic() - start_time
+        summary.duration_seconds = time.perf_counter() - start_time
         return summary
 
     @retry(max_attempts=3, base_delay=1.0, max_delay=30.0)
