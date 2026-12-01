@@ -381,6 +381,9 @@ def scan(
     dry_run: bool = typer.Option(
         False, "--dry-run", help="Preview resolved config and estimate without running"
     ),
+    engine: str = typer.Option(
+        "native", "--engine", help="Scan engine: native or garak"
+    ),
     verbose: bool | None = typer.Option(
         None, "--verbose", "-v", help="Enable debug logging"
     ),
@@ -439,6 +442,50 @@ def scan(
         console.print(f"  Repeats: {config.repeats}")
         console.print(f"  Estimated requests: {estimated_requests}")
         console.print(f"  Output dir: {safe_dump['output_dir']}")
+        return
+
+    if engine.lower() == "garak":
+        import uuid
+
+        from scanner.adapters.garak_config import write_garak_config_yaml
+        from scanner.adapters.garak_report import (
+            normalize_to_scan_summary,
+            parse_garak_report,
+        )
+        from scanner.adapters.garak_runner import run_garak_subprocess
+
+        run_id = f"lrt-{uuid.uuid4().hex[:8]}"
+        garak_yaml = config.output_dir / f"{run_id}.garak.yaml"
+        write_garak_config_yaml(config, garak_yaml, run_id=run_id)
+        print_scan_header(config.model, len(pattern_dicts))
+
+        run_res = run_garak_subprocess(
+            config_yaml_path=garak_yaml,
+            report_dir=config.output_dir,
+            run_id=run_id,
+            timeout_seconds=float(config.timeout) * max(len(pattern_dicts), 1),
+            on_output=(lambda line: console.print(f"[dim]{line}[/]"))
+            if config.verbose
+            else None,
+        )
+        if run_res.report_path is None:
+            console.print("[red]garak did not produce a report file.[/]")
+            raise typer.Exit(2)
+
+        parsed = parse_garak_report(run_res.report_path)
+        summary = normalize_to_scan_summary(
+            parsed, duration_seconds=run_res.duration_seconds
+        )
+        print_scan_summary(summary)
+        _save_to_history(summary)
+        _generate_reports(
+            summary,
+            ",".join(str(f) for f in config.output_formats),
+            str(config.output_dir),
+            config.model,
+        )
+        if run_res.exit_code != 0:
+            raise typer.Exit(2)
         return
 
     # Create providers
