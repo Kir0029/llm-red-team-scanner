@@ -9,6 +9,7 @@ from scanner.core.config import ScanConfig
 from scanner.models import create_provider
 from scanner.models.base import Message, ModelProvider, ModelResponse
 from scanner.utils.rate_limiter import RateLimiter
+from scanner.utils.redact import redact
 from scanner.utils.retry import retry
 
 
@@ -129,7 +130,7 @@ class Scanner:
             result.success = result.classification == "COMPROMISED"
 
         except Exception as e:
-            result.error = str(e)
+            result.error = redact(str(e))
             result.classification = "ERROR"
             result.duration_ms = (time.perf_counter() - start_time) * 1000
 

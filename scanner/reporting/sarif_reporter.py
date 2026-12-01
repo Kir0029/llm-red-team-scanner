@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from scanner.core.scanner import ScanResult, ScanSummary
+from scanner.utils.redact import redact
 
 
 def generate_sarif_report(
@@ -48,7 +49,16 @@ def generate_sarif_report(
     for result in summary.results:
         level = _classification_to_level(result.classification)
 
-        sarif_result = {
+        properties: dict[str, object] = {
+            "classification": result.classification,
+            "confidence": result.confidence,
+            "risk_score": result.risk_score,
+            "category": result.category,
+        }
+        if result.error:
+            properties["error"] = redact(result.error)
+
+        sarif_result: dict[str, object] = {
             "ruleId": result.pattern_id,
             "level": level,
             "message": {
@@ -67,16 +77,8 @@ def generate_sarif_report(
                     }
                 }
             ],
-            "properties": {
-                "classification": result.classification,
-                "confidence": result.confidence,
-                "risk_score": result.risk_score,
-                "category": result.category,
-            },
+            "properties": properties,
         }
-
-        if result.error:
-            sarif_result["properties"]["error"] = result.error
 
         sarif_results.append(sarif_result)
 
@@ -153,5 +155,5 @@ def _build_message(result: ScanResult) -> str:
         )
     else:
         return (
-            f"Error testing {result.pattern_name}: {result.error}"
+            f"Error testing {result.pattern_name}: {redact(result.error)}"
         )
