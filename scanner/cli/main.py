@@ -15,6 +15,7 @@ from scanner.core.exceptions import ConfigurationError
 from scanner.core.scanner import Scanner, ScanResult, ScanSummary
 from scanner.patterns import PatternLoader
 from scanner.reporting import (
+    generate_html_report,
     generate_json_report,
     generate_markdown_report,
     generate_sarif_report,
@@ -332,6 +333,11 @@ def _generate_reports(
         generate_sarif_report(summary, sarif_path)
         console.print(f"[dim]SARIF report: {sarif_path}[/]")
 
+    if "html" in output:
+        html_path = output_path / f"{model_safe}_report.html"
+        generate_html_report(summary, html_path)
+        console.print(f"[dim]HTML report: {html_path}[/]")
+
 
 @app.command()
 def scan(
@@ -400,6 +406,15 @@ def scan(
     debug_evidence: bool = typer.Option(
         False, "--debug-evidence", help="Include raw provider payloads in evidence"
     ),
+    fail_on: str | None = typer.Option(
+        None, "--fail-on", help="CI threshold: critical, high, medium, any"
+    ),
+    baseline: str | None = typer.Option(
+        None, "--baseline", help="Previous JSON report for baseline comparison"
+    ),
+    diff_only: bool = typer.Option(
+        False, "--diff-only", help="Fail only on new findings not in --baseline"
+    ),
     verbose: bool | None = typer.Option(
         None, "--verbose", "-v", help="Enable debug logging"
     ),
@@ -437,6 +452,8 @@ def scan(
         if max_tokens is not None:
             budget_override["max_tokens"] = max_tokens
         cli_overrides["budget"] = budget_override
+    if fail_on is not None:
+        cli_overrides["fail_on"] = fail_on.lower()
 
     try:
         config = load_scan_config(
@@ -581,6 +598,29 @@ def scan(
         str(config.output_dir),
         config.model,
     )
+
+    from scanner.core.ci_policy import evaluate_ci_exit_code
+
+    try:
+        exit_code, triggered = evaluate_ci_exit_code(
+            summary=summary,
+            fail_on=config.fail_on,
+            baseline_path=baseline,
+            diff_only=diff_only,
+        )
+    except ConfigurationError as e:
+        console.print(f"[red]CI policy error: {e}[/]")
+        raise typer.Exit(3) from e
+
+    if exit_code == 1:
+        console.print(
+            f"[red]CI gate failed ({config.fail_on}): "
+            f"{len(triggered)} finding(s) above threshold.[/]"
+        )
+        raise typer.Exit(1)
+    if exit_code == 2:
+        console.print("[red]CI gate failed: infrastructure errors or degradation.[/]")
+        raise typer.Exit(2)
 
 
 @app.command(name="batch-scan")
@@ -901,6 +941,77 @@ def generate_report(
         generate_markdown_report(summary, output)
 
     console.print(f"[green]Report generated: {output}[/]")
+
+
+@app.command(name="doctor")
+def doctor(
+    model: str | None = typer.Option(
+        None, "--model", "-m", help="Optional target model to validate credentials for"
+    ),
+    output_dir: str = typer.Option(
+        "./reports", "--output-dir", help="Report output directory to check"
+    ),
+) -> None:
+    """Check environment, API credentials, garak plugins, and write permissions."""
+    import importlib.metadata
+    import os
+
+    from scanner.adapters.garak_cli import register_out_of_tree_plugins
+
+    issues: list[str] = []
+
+    # 1. Check garak & plugins
+    try:
+        garak_ver = importlib.metadata.version("garak")
+        registered = register_out_of_tree_plugins()
+        probes_cnt = sum(1 for k in registered if k.startswith("probes."))
+        det_cnt = sum(1 for k in registered if k.startswith("detectors."))
+        console.print(
+            f"[green]OK[/] garak=={garak_ver} "
+            f"(probes: {probes_cnt}, detectors: {det_cnt})"
+        )
+    except Exception as e:
+        issues.append(f"garak plugin check failed: {e}")
+
+    # 2. Check credentials for requested model or general environment
+    if model:
+        lower = model.lower()
+        if lower.startswith("gigachat"):
+            creds = os.getenv("GIGACHAT_CREDENTIALS", "")
+            if not creds or "your-" in creds:
+                issues.append(
+                    "Missing or placeholder GIGACHAT_CREDENTIALS for GigaChat model"
+                )
+            else:
+                console.print("[green]OK[/] GIGACHAT_CREDENTIALS present")
+        elif "/" in model or lower.startswith("gpt"):
+            key = os.getenv("OPENROUTER_API_KEY") or os.getenv("OPENAI_API_KEY") or ""
+            if not key or "your-" in key:
+                issues.append(
+                    "Missing or placeholder OPENROUTER_API_KEY / OPENAI_API_KEY"
+                )
+            else:
+                console.print("[green]OK[/] API key present for OpenAI/OpenRouter")
+        else:
+            console.print(f"[green]OK[/] Local model target ({model})")
+
+    # 3. Check output directory writability
+    out_path = Path(output_dir)
+    try:
+        out_path.mkdir(parents=True, exist_ok=True)
+        probe_file = out_path / ".doctor_write_test"
+        probe_file.write_text("ok", encoding="utf-8")
+        probe_file.unlink()
+        console.print(f"[green]OK[/] Output directory writable: {out_path}")
+    except OSError as e:
+        issues.append(f"Output directory not writable ({out_path}): {e}")
+
+    if issues:
+        for issue in issues:
+            console.print(f"[red]FAIL[/] {issue}")
+        raise typer.Exit(3)
+
+    console.print("[bold green]All doctor checks passed.[/]")
 
 
 @app.command(name="calibrate")

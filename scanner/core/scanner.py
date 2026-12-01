@@ -70,6 +70,10 @@ class ScanSummary:
     results: list[ScanResult] = field(default_factory=list)
     cost: CostReport = field(default_factory=CostReport)
     degradation_flags: list[str] = field(default_factory=list)
+    seed: int = 42
+    repeats: int = 1
+    hit_threshold: float = 0.5
+    pattern_set_hash: str = ""
 
     @property
     def is_degraded(self) -> bool:
@@ -188,6 +192,14 @@ class Scanner:
 
         return result
 
+    @staticmethod
+    def _compute_pattern_hash(patterns: list[dict[str, object]]) -> str:
+        """Compute deterministic SHA-256 digest of the tested pattern set."""
+        import hashlib
+
+        ids = sorted(str(p.get("id", "")) for p in patterns)
+        return hashlib.sha256("|".join(ids).encode("utf-8")).hexdigest()[:16]
+
     def _check_budget_exceeded(self, cost: CostReport) -> str | None:
         """Return stop reason if any configured budget limit is reached."""
         budget = self.config.budget
@@ -213,6 +225,10 @@ class Scanner:
         summary = ScanSummary(
             model=self.config.model,
             total_patterns=len(patterns),
+            seed=self.config.seed,
+            repeats=self.config.repeats,
+            hit_threshold=self.config.hit_threshold,
+            pattern_set_hash=self._compute_pattern_hash(patterns),
         )
 
         start_time = time.perf_counter()
