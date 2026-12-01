@@ -15,6 +15,7 @@ from scanner.core.exceptions import ConfigurationError
 from scanner.core.scanner import Scanner, ScanResult, ScanSummary
 from scanner.patterns import PatternLoader
 from scanner.reporting import (
+    generate_html_report,
     generate_json_report,
     generate_markdown_report,
     generate_sarif_report,
@@ -331,6 +332,11 @@ def _generate_reports(
         sarif_path = output_path / f"{model_safe}_results.sarif"
         generate_sarif_report(summary, sarif_path)
         console.print(f"[dim]SARIF report: {sarif_path}[/]")
+
+    if "html" in output:
+        html_path = output_path / f"{model_safe}_report.html"
+        generate_html_report(summary, html_path)
+        console.print(f"[dim]HTML report: {html_path}[/]")
 
 
 @app.command()

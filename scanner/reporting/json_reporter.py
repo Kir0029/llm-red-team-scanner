@@ -1,5 +1,6 @@
 """JSON reporter for scan results."""
 
+import importlib.metadata
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -8,25 +9,32 @@ from scanner.core.scanner import ScanResult, ScanSummary
 from scanner.utils.redact import redact
 
 
+def _pkg_version(name: str, default: str = "unknown") -> str:
+    try:
+        return importlib.metadata.version(name)
+    except importlib.metadata.PackageNotFoundError:
+        return default
+
+
 def generate_json_report(
     summary: ScanSummary,
     output_path: str | Path | None = None,
 ) -> str:
-    """Generate JSON report from scan summary.
-
-    Args:
-        summary: Scan summary with all results
-        output_path: Optional path to write JSON file
-
-    Returns:
-        JSON string of the report
-    """
+    """Generate JSON report from scan summary."""
     report = {
         "metadata": {
             "tool": "llm-red-team-scanner",
-            "version": "0.1.0",
+            "version": _pkg_version("llm-red-team-scanner", "0.1.0"),
+            "garak_version": _pkg_version("garak", "0.17.1"),
             "timestamp": datetime.now(UTC).isoformat(),
-            "target_model": summary.model,
+            "timezone": "UTC",
+            "target_model": redact(summary.model),
+            "reproducibility": {
+                "seed": summary.seed,
+                "repeats": summary.repeats,
+                "hit_threshold": summary.hit_threshold,
+                "pattern_set_hash": summary.pattern_set_hash,
+            },
         },
         "summary": {
             "total_patterns": summary.total_patterns,
