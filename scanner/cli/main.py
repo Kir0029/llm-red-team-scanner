@@ -9,7 +9,8 @@ import typer
 from rich.console import Console
 from rich.progress import BarColumn, Progress, SpinnerColumn, TaskID, TextColumn
 
-from scanner.core.config import OutputFormat, ScanConfig
+from scanner.core.config import OutputFormat, ScanConfig, load_scan_config
+from scanner.core.exceptions import ConfigurationError
 from scanner.core.scanner import Scanner, ScanResult, ScanSummary
 from scanner.patterns import PatternLoader
 from scanner.reporting import (
@@ -333,9 +334,12 @@ def _generate_reports(
 
 @app.command()
 def scan(
-    model: str = typer.Option(
-        ..., "--model", "-m",
+    model: str | None = typer.Option(
+        None, "--model", "-m",
         help="Target model (e.g., qwen2.5:3b, nvidia/nemotron-3-ultra-550b-a55b:free)"
+    ),
+    config_file: str | None = typer.Option(
+        None, "--config", help="Path to YAML scanner configuration file"
     ),
     patterns: str | None = typer.Option(
         None, "--patterns", "-p", help="Comma-separated pattern categories"
@@ -362,48 +366,141 @@ def scan(
     interactive: bool = typer.Option(
         False, "--interactive", "-i", help="Interactive pattern selection"
     ),
-    output: str = typer.Option(
-        "console", "--output", "-o", help="Output formats (console,json,markdown,sarif)"
+    output: str | None = typer.Option(
+        None, "--output", "-o", help="Output formats (console,json,markdown,sarif)"
     ),
-    output_dir: str = typer.Option(
-        "./reports", "--output-dir", help="Output directory for reports"
+    output_dir: str | None = typer.Option(
+        None, "--output-dir", help="Output directory for reports"
     ),
-    concurrency: int = typer.Option(
-        3, "--concurrency", "-c", help="Max parallel requests"
+    concurrency: int | None = typer.Option(
+        None, "--concurrency", "-c", help="Max parallel requests"
     ),
-    timeout: int = typer.Option(
-        30, "--timeout", "-t", help="Request timeout in seconds"
+    timeout: int | None = typer.Option(
+        None, "--timeout", "-t", help="Request timeout in seconds"
     ),
-    verbose: bool = typer.Option(
-        False, "--verbose", "-v", help="Enable debug logging"
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Preview resolved config and estimate without running"
+    ),
+    engine: str = typer.Option(
+        "native", "--engine", help="Scan engine: native or garak"
+    ),
+    verbose: bool | None = typer.Option(
+        None, "--verbose", "-v", help="Enable debug logging"
     ),
 ) -> None:
     """Scan a target model for security vulnerabilities."""
-    # Load patterns
-    pattern_dicts = _load_patterns(patterns, pattern_file, interactive)
+    cli_overrides: dict[str, object] = {}
+    if model is not None:
+        cli_overrides["model"] = model
+    if pattern_file is not None:
+        cli_overrides["pattern_file"] = pattern_file
+    if judge_model is not None:
+        cli_overrides["judge_model"] = judge_model
+    if output is not None:
+        cli_overrides["output_formats"] = [
+            OutputFormat(f.strip()) for f in output.split(",")
+        ]
+    if output_dir is not None:
+        cli_overrides["output_dir"] = Path(output_dir)
+    if concurrency is not None:
+        cli_overrides["concurrency"] = concurrency
+    if timeout is not None:
+        cli_overrides["timeout"] = timeout
+    if verbose is not None:
+        cli_overrides["verbose"] = verbose
+    if dry_run:
+        cli_overrides["dry_run"] = True
+
+    try:
+        config = load_scan_config(
+            yaml_path=config_file,
+            cli_overrides=cli_overrides,
+        )
+    except ConfigurationError as e:
+        console.print(f"[red]Configuration error: {e}[/]")
+        raise typer.Exit(3) from e
+
+    effective_patterns = patterns or (
+        ",".join(config.patterns) if config.patterns else None
+    )
+    pattern_dicts = _load_patterns(
+        effective_patterns, config.pattern_file, interactive
+    )
 
     if not pattern_dicts:
         console.print("[red]No patterns found![/]")
         raise typer.Exit(1)
 
-    # Create config
-    output_formats = [OutputFormat(f.strip()) for f in output.split(",")]
-    config = ScanConfig(
-        model=model,
-        pattern_file=pattern_file,
-        judge_model=judge_model,
-        concurrency=concurrency,
-        timeout=timeout,
-        output_formats=output_formats,
-        output_dir=Path(output_dir),
-        verbose=verbose,
-    )
+    if config.dry_run:
+        safe_dump = config.model_dump(mode="json")
+        estimated_requests = len(pattern_dicts) * config.repeats * (
+            max_turns if multi_turn else 1
+        )
+        console.print("[bold]Dry-Run Configuration Preview[/]")
+        console.print(f"  Target model: {config.model}")
+        console.print(f"  Patterns: {len(pattern_dicts)}")
+        console.print(f"  Repeats: {config.repeats}")
+        console.print(f"  Estimated requests: {estimated_requests}")
+        console.print(f"  Output dir: {safe_dump['output_dir']}")
+        return
+
+    if engine.lower() == "garak":
+        import uuid
+
+        from scanner.adapters.garak_config import write_garak_config_yaml
+        from scanner.adapters.garak_report import (
+            normalize_to_scan_summary,
+            parse_garak_report,
+        )
+        from scanner.adapters.garak_runner import run_garak_subprocess
+
+        run_id = f"lrt-{uuid.uuid4().hex[:8]}"
+        garak_yaml = config.output_dir / f"{run_id}.garak.yaml"
+        write_garak_config_yaml(config, garak_yaml, run_id=run_id)
+        print_scan_header(config.model, len(pattern_dicts))
+
+        run_res = run_garak_subprocess(
+            config_yaml_path=garak_yaml,
+            report_dir=config.output_dir,
+            run_id=run_id,
+            timeout_seconds=float(config.timeout) * max(len(pattern_dicts), 1),
+            on_output=(lambda line: console.print(f"[dim]{line}[/]"))
+            if config.verbose
+            else None,
+        )
+        if run_res.report_path is None:
+            console.print("[red]garak did not produce a report file.[/]")
+            raise typer.Exit(2)
+
+        parsed = parse_garak_report(run_res.report_path)
+        summary = normalize_to_scan_summary(
+            parsed, duration_seconds=run_res.duration_seconds
+        )
+        print_scan_summary(summary)
+        _save_to_history(summary)
+        _generate_reports(
+            summary,
+            ",".join(str(f) for f in config.output_formats),
+            str(config.output_dir),
+            config.model,
+        )
+        if run_res.exit_code != 0:
+            raise typer.Exit(2)
+        return
 
     # Create providers
     judge_provider = None
-    if judge_model:
+    if config.judge_model:
         from scanner.models import create_provider
-        judge_provider = create_provider(judge_model)
+
+        judge_provider = create_provider(
+            config.judge_model,
+            api_key=config.judge_api_key.get_secret_value()
+            if config.judge_api_key is not None
+            else None,
+            base_url=config.judge_base_url,
+            timeout=float(config.timeout),
+        )
 
     scanner_instance = Scanner(
         config=config,
@@ -411,7 +508,7 @@ def scan(
     )
 
     # Run scan with progress bar
-    print_scan_header(model, len(pattern_dicts))
+    print_scan_header(config.model, len(pattern_dicts))
 
     with Progress(
         SpinnerColumn(),
@@ -445,7 +542,12 @@ def scan(
     _save_to_history(summary)
 
     # Generate reports
-    _generate_reports(summary, output, output_dir, model)
+    _generate_reports(
+        summary,
+        ",".join(str(f) for f in config.output_formats),
+        str(config.output_dir),
+        config.model,
+    )
 
 
 @app.command(name="batch-scan")

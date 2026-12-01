@@ -26,6 +26,8 @@ dependencies = [
     "openai>=2.44.0",
     "ollama>=0.6.0",
     "python-dotenv>=1.0.0",
+    "pyyaml>=6.0",
+    "garak==0.17.1",
 ]
 
 [dependency-groups]
@@ -35,6 +37,7 @@ dev = [
     "pytest-cov>=7.1.0",
     "mypy>=2.1.0",
     "ruff>=0.15.0",
+    "types-pyyaml>=6.0",
 ]
 
 [project.scripts]
@@ -65,10 +68,18 @@ select = [
 ]
 
 [tool.mypy]
-python_version = "3.11"
+python_version = "3.12"
 strict = true
 warn_return_any = true
 warn_unused_configs = true
+
+[[tool.mypy.overrides]]
+module = ["garak", "garak.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["scanner.plugins.*"]
+disallow_subclassing_any = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

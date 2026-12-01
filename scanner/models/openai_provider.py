@@ -3,8 +3,18 @@
 import builtins
 import os
 from collections.abc import AsyncIterator
+from email.utils import parsedate_to_datetime
+from time import time as wall_time
 
-from openai import APIError, AsyncOpenAI
+from openai import (
+    APIConnectionError,
+    APIError,
+    APITimeoutError,
+    AsyncOpenAI,
+    NotFoundError,
+    PermissionDeniedError,
+)
+from openai import AuthenticationError as OpenAIAuthenticationError
 from openai import RateLimitError as OpenAIRateLimitError
 from openai.types.chat import (
     ChatCompletionAssistantMessageParam,
@@ -15,11 +25,50 @@ from openai.types.chat import (
 
 from scanner.core.exceptions import (
     AuthenticationError,
+    ModelNotFoundError,
     ProviderError,
     RateLimitError,
     TimeoutError,
 )
 from scanner.models.base import Message, ModelProvider, ModelResponse, ProviderType
+
+
+def _parse_retry_after(exc: APIError) -> float | None:
+    """Parse Retry-After header (seconds or HTTP-date) from an APIError response."""
+    response = getattr(exc, "response", None)
+    headers = getattr(response, "headers", None)
+    if not headers:
+        return None
+    raw = headers.get("retry-after") or headers.get("Retry-After")
+    if not raw:
+        return None
+    try:
+        seconds = float(raw)
+        return seconds if seconds > 0 else None
+    except ValueError:
+        try:
+            dt = parsedate_to_datetime(str(raw))
+            delta = dt.timestamp() - wall_time()
+            return delta if delta > 0 else None
+        except (TypeError, ValueError):
+            return None
+
+
+def _map_openai_error(exc: Exception, context: str) -> ProviderError:
+    """Map OpenAI SDK exceptions to domain ProviderError subclasses."""
+    if isinstance(exc, (APITimeoutError, APIConnectionError, builtins.TimeoutError)):
+        return TimeoutError(f"{context} timed out or lost connection: {exc}")
+    if isinstance(exc, (OpenAIAuthenticationError, PermissionDeniedError)):
+        return AuthenticationError(f"{context} authentication failed: {exc}")
+    if isinstance(exc, NotFoundError):
+        return ModelNotFoundError(f"{context} model not found: {exc}")
+    if isinstance(exc, OpenAIRateLimitError):
+        retry_after = _parse_retry_after(exc)
+        return RateLimitError(
+            f"{context} rate limit exceeded: {exc}",
+            retry_after=retry_after,
+        )
+    return ProviderError(f"{context} API error: {exc}")
 
 
 class OpenAIProvider(ModelProvider):
@@ -33,6 +82,7 @@ class OpenAIProvider(ModelProvider):
         model: str = "gpt-4o",
         api_key: str | None = None,
         base_url: str | None = None,
+        timeout: float = 30.0,
     ) -> None:
         super().__init__(model=model, provider_type=ProviderType.OPENAI)
         # Try OPENAI_API_KEY first, then OPENROUTER_API_KEY for OpenRouter
@@ -45,9 +95,12 @@ class OpenAIProvider(ModelProvider):
             raise AuthenticationError(
                 "API key not found. Set OPENAI_API_KEY or OPENROUTER_API_KEY env var."
             )
+        self.timeout = timeout
         self._client = AsyncOpenAI(
             api_key=self.api_key,
             base_url=base_url,
+            timeout=timeout,
+            max_retries=0,
         )
 
     @staticmethod
@@ -79,16 +132,7 @@ class OpenAIProvider(ModelProvider):
         max_tokens: int = 1024,
         temperature: float = 0.0,
     ) -> ModelResponse:
-        """Send completion request to OpenAI.
-
-        Args:
-            messages: List of chat messages
-            max_tokens: Maximum tokens to generate
-            temperature: Sampling temperature
-
-        Returns:
-            ModelResponse with generated content
-        """
+        """Send completion request to OpenAI."""
         openai_messages = self._to_openai_messages(messages)
 
         try:
@@ -115,14 +159,8 @@ class OpenAIProvider(ModelProvider):
                 raw=response.model_dump(),
             )
 
-        except OpenAIRateLimitError as e:
-            raise RateLimitError(f"OpenAI rate limit exceeded: {e}") from e
-        except APIError as e:
-            if "auth" in str(e).lower() or "api_key" in str(e).lower():
-                raise AuthenticationError(f"OpenAI auth failed: {e}") from e
-            raise ProviderError(f"OpenAI API error: {e}") from e
-        except builtins.TimeoutError as e:
-            raise TimeoutError("OpenAI request timed out") from e
+        except (APIError, builtins.TimeoutError) as e:
+            raise _map_openai_error(e, "OpenAI") from e
 
     async def stream(
         self,
@@ -130,16 +168,7 @@ class OpenAIProvider(ModelProvider):
         max_tokens: int = 1024,
         temperature: float = 0.0,
     ) -> AsyncIterator[str]:
-        """Stream tokens from OpenAI.
-
-        Args:
-            messages: List of chat messages
-            max_tokens: Maximum tokens to generate
-            temperature: Sampling temperature
-
-        Yields:
-            Text chunks as they arrive
-        """
+        """Stream tokens from OpenAI."""
         openai_messages = self._to_openai_messages(messages)
 
         try:
@@ -159,10 +188,8 @@ class OpenAIProvider(ModelProvider):
                 if chunk.choices[0].finish_reason is not None:
                     break
 
-        except OpenAIRateLimitError as e:
-            raise RateLimitError(f"OpenAI streaming rate limit: {e}") from e
-        except APIError as e:
-            raise ProviderError(f"OpenAI streaming error: {e}") from e
+        except (APIError, builtins.TimeoutError) as e:
+            raise _map_openai_error(e, "OpenAI streaming") from e
 
     async def health_check(self) -> bool:
         """Check if OpenAI API is reachable and key is valid."""

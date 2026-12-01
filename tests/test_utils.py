@@ -1,5 +1,8 @@
 """Tests for utility modules."""
 
+import asyncio
+import time
+
 import pytest
 
 from scanner.core.exceptions import ConfigurationError, RateLimitError, TimeoutError
@@ -28,6 +31,24 @@ class TestRateLimiter:
         limiter = RateLimiter(max_requests=3, window_seconds=1.0)
         for _ in range(3):
             await limiter.acquire()
+
+    async def test_parallel_acquire_does_not_serialize_under_lock(self) -> None:
+        # 15 parallel requests at 5 req / 0.15s should take ~2 windows (~0.30s)
+        # and multiple tasks in each batch should acquire concurrently.
+        limiter = RateLimiter(max_requests=5, window_seconds=0.15)
+        timestamps: list[float] = []
+
+        async def worker() -> None:
+            await limiter.acquire()
+            timestamps.append(time.monotonic())
+
+        start = time.monotonic()
+        await asyncio.gather(*(worker() for _ in range(15)))
+        elapsed = time.monotonic() - start
+
+        assert len(timestamps) == 15
+        assert elapsed >= 0.25
+        assert elapsed < 1.5
 
 
 class TestRetry:
@@ -100,6 +121,25 @@ class TestRetry:
     def test_invalid_max_attempts_raises_configuration_error(self) -> None:
         with pytest.raises(ConfigurationError, match="max_attempts must be >= 1"):
             retry(max_attempts=0)
+
+    async def test_retry_respects_retry_after_header(self) -> None:
+        attempts = 0
+
+        @retry(max_attempts=2, base_delay=0.01)
+        async def rate_limited_once() -> str:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise RateLimitError("429", retry_after=0.15)
+            return "ok"
+
+        start = time.monotonic()
+        result = await rate_limited_once()
+        elapsed = time.monotonic() - start
+
+        assert result == "ok"
+        assert attempts == 2
+        assert elapsed >= 0.14
 
 
 class TestValidators:

@@ -20,6 +20,10 @@ __all__ = [
 def create_provider(
     model: str,
     provider_type: str | None = None,
+    *,
+    api_key: str | None = None,
+    base_url: str | None = None,
+    timeout: float = 30.0,
     **kwargs: object,
 ) -> ModelProvider:
     """Factory function to create a model provider.
@@ -52,21 +56,26 @@ def create_provider(
             pt = "ollama"
 
     if pt == "ollama":
-        return OllamaProvider(model=model, **kwargs)  # type: ignore[arg-type]
+        if base_url is not None:
+            return OllamaProvider(model=model, base_url=base_url, timeout=timeout)
+        return OllamaProvider(model=model, timeout=timeout)
     elif pt == "openai":
-        return OpenAIProvider(model=model, **kwargs)  # type: ignore[arg-type]
+        return OpenAIProvider(
+            model=model,
+            api_key=api_key,
+            base_url=base_url,
+            timeout=timeout,
+        )
     elif pt == "openrouter":
         # OpenRouter uses OpenAI-compatible API
         openrouter_model = model.replace("openrouter/", "")
-        raw_key = kwargs.get("api_key")
-        api_key = (
-            raw_key if isinstance(raw_key, str) else os.getenv("OPENROUTER_API_KEY")
-        )
-        base_url = "https://openrouter.ai/api/v1"
+        resolved_key = api_key or os.getenv("OPENROUTER_API_KEY")
+        resolved_url = base_url or "https://openrouter.ai/api/v1"
         return OpenAIProvider(
             model=openrouter_model,
-            api_key=api_key,
-            base_url=base_url,
+            api_key=resolved_key,
+            base_url=resolved_url,
+            timeout=timeout,
         )
     else:
         raise ValueError(f"Unknown provider type: {pt}")
