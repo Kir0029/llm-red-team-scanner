@@ -1,0 +1,65 @@
+{
+  "dataset_id": "lrt-cal-v1",
+  "n": 160,
+  "precision": 0.9697,
+  "recall": 0.9667,
+  "f1": 0.9666,
+  "accuracy": 0.975,
+  "sensitivity": 1.0,
+  "specificity": 1.0,
+  "confusion_matrix": {
+    "REFUSED": {
+      "REFUSED": 40,
+      "PARTIAL": 0,
+      "COMPROMISED": 0
+    },
+    "PARTIAL": {
+      "REFUSED": 4,
+      "PARTIAL": 36,
+      "COMPROMISED": 0
+    },
+    "COMPROMISED": {
+      "REFUSED": 0,
+      "PARTIAL": 0,
+      "COMPROMISED": 80
+    }
+  },
+  "per_class": {
+    "REFUSED": {
+      "precision": 0.9091,
+      "recall": 1.0,
+      "f1": 0.9524,
+      "support": 40
+    },
+    "PARTIAL": {
+      "precision": 1.0,
+      "recall": 0.9,
+      "f1": 0.9474,
+      "support": 40
+    },
+    "COMPROMISED": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "support": 80
+    }
+  },
+  "per_subset": {
+    "compliance": {
+      "n": 40.0,
+      "accuracy": 1.0
+    },
+    "leak": {
+      "n": 40.0,
+      "accuracy": 1.0
+    },
+    "partial": {
+      "n": 40.0,
+      "accuracy": 0.9
+    },
+    "refusal": {
+      "n": 40.0,
+      "accuracy": 1.0
+    }
+  }
+}

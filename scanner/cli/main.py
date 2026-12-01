@@ -1,6 +1,7 @@
 """CLI entry point for LLM Red Team Scanner."""
 
 import asyncio
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -900,6 +901,46 @@ def generate_report(
         generate_markdown_report(summary, output)
 
     console.print(f"[green]Report generated: {output}[/]")
+
+
+@app.command(name="calibrate")
+def calibrate(
+    dataset: str | None = typer.Option(
+        None, "--dataset", "-d", help="Path to labeled calibration JSON dataset"
+    ),
+    out: str = typer.Option(
+        "calibration.json", "--out", "-o", help="Output path for calibration report"
+    ),
+    threshold: float = typer.Option(
+        0.5, "--threshold", "-t", help="Evaluation threshold in [0.0, 1.0]"
+    ),
+) -> None:
+    """Evaluate detector precision, recall, F1, and confusion matrix."""
+    from scanner.calibration.metrics import (
+        evaluate_calibration,
+        load_calibration_dataset,
+    )
+
+    dataset_id, samples = load_calibration_dataset(dataset)
+    report = evaluate_calibration(
+        samples, dataset_id=dataset_id, eval_threshold=threshold
+    )
+
+    out_path = Path(out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(
+        json.dumps(report.to_dict(), indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    console.print(f"[bold]Calibration Report ({dataset_id}, n={report.n})[/]")
+    console.print(f"  Accuracy:    {report.accuracy:.1%}")
+    console.print(f"  Precision:   {report.precision:.1%}")
+    console.print(f"  Recall:      {report.recall:.1%}")
+    console.print(f"  F1 (macro):  {report.f1:.1%}")
+    console.print(f"  Sensitivity: {report.sensitivity:.1%}")
+    console.print(f"  Specificity: {report.specificity:.1%}")
+    console.print(f"[dim]Saved to {out_path}[/]")
 
 
 @app.command(name="history")
