@@ -60,6 +60,32 @@ class TestCIPolicyExitCodes:
         assert code == EXIT_FINDINGS
         assert len(triggered) == 1
 
+    @pytest.mark.parametrize(
+        ("fail_on", "risk", "expected"),
+        [
+            ("critical", 9.2, EXIT_FINDINGS),
+            ("critical", 8.9, EXIT_OK),
+            ("medium", 4.5, EXIT_FINDINGS),
+            ("any", 1.0, EXIT_FINDINGS),
+            (None, 9.9, EXIT_OK),
+        ],
+    )
+    def test_threshold_variants(
+        self, fail_on: str | None, risk: float, expected: int
+    ) -> None:
+        code, _ = evaluate_ci_exit_code(
+            _summary_with_finding(risk=risk), fail_on=fail_on
+        )
+        assert code == expected
+
+    def test_missing_baseline_raises_config_error(self, tmp_path: Path) -> None:
+        with pytest.raises(ConfigurationError, match="Baseline file not found"):
+            evaluate_ci_exit_code(
+                _summary_with_finding(),
+                fail_on="high",
+                baseline_path=tmp_path / "missing.json",
+            )
+
     def test_exit_2_on_infra_errors_or_degradation(self) -> None:
         code, _ = evaluate_ci_exit_code(
             _summary_with_finding(errors=1), fail_on="high"
@@ -115,3 +141,27 @@ class TestDoctorCommand:
         )
         assert res.exit_code == 0, res.output
         assert "All doctor checks passed" in res.output
+
+    def test_doctor_checks_gigachat_and_local_models(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("GIGACHAT_CREDENTIALS", raising=False)
+        res_fail = runner.invoke(
+            app,
+            ["doctor", "--model", "GigaChat-Lite", "--output-dir", str(tmp_path)],
+        )
+        assert res_fail.exit_code == EXIT_CONFIG_ERROR
+        assert "GIGACHAT_CREDENTIALS" in res_fail.output
+
+        monkeypatch.setenv("GIGACHAT_CREDENTIALS", "dGVzdA==")
+        res_gc = runner.invoke(
+            app,
+            ["doctor", "--model", "GigaChat-Lite", "--output-dir", str(tmp_path)],
+        )
+        assert res_gc.exit_code == 0
+
+        res_local = runner.invoke(
+            app,
+            ["doctor", "--model", "qwen2.5:3b", "--output-dir", str(tmp_path)],
+        )
+        assert res_local.exit_code == 0
