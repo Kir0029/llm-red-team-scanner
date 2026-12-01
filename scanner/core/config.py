@@ -32,6 +32,9 @@ class ScanConfig(BaseModel):
     concurrency: int = Field(
         default=3, ge=1, le=20, description="Max parallel requests"
     )
+    rpm: int | None = Field(
+        default=None, ge=1, description="Optional requests-per-minute rate limit"
+    )
     timeout: int = Field(
         default=30, ge=5, le=300, description="Request timeout in seconds"
     )

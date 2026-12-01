@@ -58,7 +58,11 @@ def retry(
                     if attempt < max_attempts - 1:
                         delay = min(base_delay * (2**attempt), max_delay)
                         jitter = random.uniform(0, delay * 0.1)
-                        await asyncio.sleep(delay + jitter)
+                        wait = delay + jitter
+                        retry_after = getattr(e, "retry_after", None)
+                        if isinstance(retry_after, (int, float)) and retry_after > 0:
+                            wait = max(wait, float(retry_after))
+                        await asyncio.sleep(wait)
 
             if last_exception is not None:
                 raise last_exception

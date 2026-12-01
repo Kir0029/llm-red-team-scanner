@@ -19,10 +19,12 @@ class OllamaProvider(ModelProvider):
         self,
         model: str,
         base_url: str = "http://localhost:11434",
+        timeout: float = 30.0,
     ) -> None:
         super().__init__(model=model, provider_type=ProviderType.OLLAMA)
         self.base_url = base_url
-        self._client = ollama_lib.AsyncClient(host=base_url)
+        self.timeout = timeout
+        self._client = ollama_lib.AsyncClient(host=base_url, timeout=timeout)
 
     async def complete(
         self,

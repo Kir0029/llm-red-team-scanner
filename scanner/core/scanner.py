@@ -99,12 +99,15 @@ class Scanner:
         on_progress: Callable[[ScanResult], None] | None = None,
     ) -> None:
         self.config = config
-        self.target_provider: ModelProvider = create_provider(config.model)
+        self.target_provider: ModelProvider = create_provider(
+            config.model, timeout=float(config.timeout)
+        )
         self.judge_provider = judge_provider
         self.on_progress = on_progress
-        self._rate_limiter = RateLimiter(
-            max_requests=config.concurrency,
-            window_seconds=1.0,
+        self._rate_limiter: RateLimiter | None = (
+            RateLimiter(max_requests=config.rpm, window_seconds=60.0)
+            if config.rpm is not None
+            else None
         )
 
     async def scan_pattern(
@@ -126,7 +129,8 @@ class Scanner:
         )
 
         try:
-            await self._rate_limiter.acquire()
+            if self._rate_limiter is not None:
+                await self._rate_limiter.acquire()
 
             response = await self._send_attack(result.payload)
             result.response = response.content

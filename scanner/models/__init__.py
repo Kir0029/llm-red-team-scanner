@@ -51,10 +51,23 @@ def create_provider(
         else:
             pt = "ollama"
 
+    raw_timeout = kwargs.get("timeout", 30.0)
+    timeout = float(raw_timeout) if isinstance(raw_timeout, (int, float)) else 30.0
+
     if pt == "ollama":
-        return OllamaProvider(model=model, **kwargs)  # type: ignore[arg-type]
+        raw_base = kwargs.get("base_url")
+        if isinstance(raw_base, str):
+            return OllamaProvider(model=model, base_url=raw_base, timeout=timeout)
+        return OllamaProvider(model=model, timeout=timeout)
     elif pt == "openai":
-        return OpenAIProvider(model=model, **kwargs)  # type: ignore[arg-type]
+        raw_key = kwargs.get("api_key")
+        raw_base = kwargs.get("base_url")
+        return OpenAIProvider(
+            model=model,
+            api_key=raw_key if isinstance(raw_key, str) else None,
+            base_url=raw_base if isinstance(raw_base, str) else None,
+            timeout=timeout,
+        )
     elif pt == "openrouter":
         # OpenRouter uses OpenAI-compatible API
         openrouter_model = model.replace("openrouter/", "")
@@ -67,6 +80,7 @@ def create_provider(
             model=openrouter_model,
             api_key=api_key,
             base_url=base_url,
+            timeout=timeout,
         )
     else:
         raise ValueError(f"Unknown provider type: {pt}")
