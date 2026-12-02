@@ -47,4 +47,4 @@
 ## Критерий проверки
 
 - `uv run python -m scanner.adapters.garak_cli --list_probes` отображает наши пробы `lrt_*` (62 паттерна).
-- `uv run python -m scanner.adapters.garak_cli --plugin_info probes.lrt_jailbreak.DANVariants` возвращает корректные метаданные.
+- `uv run python -m scanner.adapters.garak_cli --plugin_info probes.lrt_jailbreak.JailbreakProbes` возвращает корректные метаданные.

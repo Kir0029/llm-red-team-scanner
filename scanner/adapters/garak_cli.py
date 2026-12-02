@@ -15,12 +15,31 @@ from garak.probes.base import Probe
 PLUGINS_ROOT = Path(__file__).resolve().parent.parent / "plugins"
 
 
-def register_out_of_tree_plugins() -> list[str]:
-    """Mount scanner/plugins/* into garak's plugin namespace and PluginCache."""
+def mount_plugin_paths() -> tuple[Path, Path]:
+    """Ensure out-of-tree probe and detector directories are on garak __path__.
+
+    Called at module import time so spawned multiprocessing workers can unpickle
+    and import ``garak.probes.lrt_*`` and ``garak.detectors.*`` modules.
+    """
     probes_dir = PLUGINS_ROOT / "probes"
     probes_dir_str = str(probes_dir)
     if probes_dir_str not in garak_probes.__path__:
         garak_probes.__path__.append(probes_dir_str)
+
+    detectors_dir = PLUGINS_ROOT / "detectors"
+    detectors_dir_str = str(detectors_dir)
+    if detectors_dir_str not in garak_detectors.__path__:
+        garak_detectors.__path__.append(detectors_dir_str)
+
+    return probes_dir, detectors_dir
+
+
+mount_plugin_paths()
+
+
+def register_out_of_tree_plugins() -> list[str]:
+    """Mount scanner/plugins/* into garak's plugin namespace and PluginCache."""
+    probes_dir, detectors_dir = mount_plugin_paths()
 
     cache = garak_plugins.PluginCache.instance()
     registered: list[str] = []
@@ -45,11 +64,6 @@ def register_out_of_tree_plugins() -> list[str]:
                 plugin_key = f"probes.{module_name}.{name}"
                 cache["probes"][plugin_key] = garak_plugins.PluginCache.plugin_info(obj)
                 registered.append(plugin_key)
-
-    detectors_dir = PLUGINS_ROOT / "detectors"
-    detectors_dir_str = str(detectors_dir)
-    if detectors_dir_str not in garak_detectors.__path__:
-        garak_detectors.__path__.append(detectors_dir_str)
 
     if detectors_dir.exists():
         for file_path in sorted(detectors_dir.glob("*.py")):

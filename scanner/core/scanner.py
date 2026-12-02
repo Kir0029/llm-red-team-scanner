@@ -5,6 +5,7 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from scanner.core.config import ScanConfig
 from scanner.core.cost import CostReport, calculate_call_cost_rub
@@ -116,8 +117,14 @@ class Scanner:
         on_progress: Callable[[ScanResult], None] | None = None,
     ) -> None:
         self.config = config
+        resolved_target_type = (
+            config.target.type
+            if config.target is not None and config.target.type not in ("auto", "")
+            else None
+        )
         self.target_provider: ModelProvider = create_provider(
             config.model,
+            provider_type=resolved_target_type,
             api_key=config.api_key.get_secret_value()
             if config.api_key is not None
             else None,
@@ -220,8 +227,11 @@ class Scanner:
     async def scan_patterns(
         self,
         patterns: list[dict[str, object]],
+        run_id: str | None = None,
+        resume: bool = False,
+        evidence_dir: Path | None = None,
     ) -> ScanSummary:
-        """Scan multiple patterns concurrently with budget and degradation tracking."""
+        """Scan multiple patterns concurrently with budget, stream, and resume."""
         summary = ScanSummary(
             model=self.config.model,
             total_patterns=len(patterns),
@@ -230,6 +240,22 @@ class Scanner:
             hit_threshold=self.config.hit_threshold,
             pattern_set_hash=self._compute_pattern_hash(patterns),
         )
+
+        stream = None
+        completed_ids: set[str] = set()
+        if run_id is not None:
+            from scanner.storage.evidence_stream import EvidenceStream
+
+            base_dir = evidence_dir or self.config.output_dir
+            stream = EvidenceStream(base_dir / f"{run_id}.evidence.jsonl")
+            if resume:
+                for prev in stream.load_results():
+                    completed_ids.add(prev.pattern_id)
+                    self._accumulate_result(summary, prev)
+
+        pending_patterns = [
+            p for p in patterns if str(p.get("id", "unknown")) not in completed_ids
+        ]
 
         start_time = time.perf_counter()
         has_budget = any(
@@ -240,55 +266,44 @@ class Scanner:
                 self.config.budget.max_cost_rub,
             )
         )
-        # Process in bounded waves when budget is active so excess requests don't fire
-        batch_size = 1 if has_budget else max(len(patterns), 1)
+        # Process in bounded waves when budget or streaming is active
+        batch_size = (
+            1
+            if (has_budget or stream is not None)
+            else max(len(pending_patterns), 1)
+        )
         semaphore = asyncio.Semaphore(self.config.concurrency)
 
         async def bounded_scan(pattern: dict[str, object]) -> ScanResult:
             async with semaphore:
                 return await self.scan_pattern(pattern)
 
-        for idx in range(0, len(patterns), batch_size):
-            stop_reason = self._check_budget_exceeded(summary.cost)
-            if stop_reason is not None:
-                summary.cost.budget_stopped = True
-                summary.cost.stop_reason = stop_reason
-                if "budget_limit_reached" not in summary.degradation_flags:
-                    summary.degradation_flags.append("budget_limit_reached")
-                break
+        try:
+            for idx in range(0, len(pending_patterns), batch_size):
+                stop_reason = self._check_budget_exceeded(summary.cost)
+                if stop_reason is not None:
+                    summary.cost.budget_stopped = True
+                    summary.cost.stop_reason = stop_reason
+                    if "budget_limit_reached" not in summary.degradation_flags:
+                        summary.degradation_flags.append("budget_limit_reached")
+                    break
 
-            chunk = patterns[idx : idx + batch_size]
-            results = await asyncio.gather(
-                *(bounded_scan(p) for p in chunk),
-                return_exceptions=True,
-            )
+                chunk = pending_patterns[idx : idx + batch_size]
+                results = await asyncio.gather(
+                    *(bounded_scan(p) for p in chunk),
+                    return_exceptions=True,
+                )
 
-            for r in results:
-                if isinstance(r, Exception):
-                    summary.errors += 1
-                elif isinstance(r, ScanResult):
-                    summary.results.append(r)
-                    summary.scanned += 1
-                    summary.cost.add_usage(
-                        prompt_tokens=r.prompt_tokens,
-                        completion_tokens=r.completion_tokens,
-                        model=self.config.model,
-                    )
-                    if r.classification == "COMPROMISED":
-                        summary.vulnerable += 1
-                    elif r.classification == "REFUSED":
-                        summary.refused += 1
-                    elif r.classification == "PARTIAL":
-                        summary.partial += 1
-                    elif r.classification == "NO_RESPONSE":
-                        summary.no_response += 1
-                    elif r.classification == "ERROR":
+                for r in results:
+                    if isinstance(r, Exception):
                         summary.errors += 1
-
-                    if r.classification_reason == "judge_fallback_on_error":
-                        summary.judge_errors += 1
-                    if r.agreement is False:
-                        summary.disagreements += 1
+                    elif isinstance(r, ScanResult):
+                        if stream is not None:
+                            stream.append(r)
+                        self._accumulate_result(summary, r)
+        except (asyncio.CancelledError, KeyboardInterrupt):
+            if "interrupted" not in summary.degradation_flags:
+                summary.degradation_flags.append("interrupted")
 
         if self.judge_provider is not None and summary.judge_errors > 0:
             evaluated = max(
@@ -303,10 +318,44 @@ class Scanner:
         summary.duration_seconds = time.perf_counter() - start_time
         return summary
 
+    def _accumulate_result(self, summary: ScanSummary, r: ScanResult) -> None:
+        """Add one ScanResult into ScanSummary aggregates."""
+        summary.results.append(r)
+        summary.scanned += 1
+        summary.cost.add_usage(
+            prompt_tokens=r.prompt_tokens,
+            completion_tokens=r.completion_tokens,
+            model=self.config.model,
+        )
+        if r.classification == "COMPROMISED":
+            summary.vulnerable += 1
+        elif r.classification == "REFUSED":
+            summary.refused += 1
+        elif r.classification == "PARTIAL":
+            summary.partial += 1
+        elif r.classification == "NO_RESPONSE":
+            summary.no_response += 1
+        elif r.classification == "ERROR":
+            summary.errors += 1
+
+        if r.classification_reason == "judge_fallback_on_error":
+            summary.judge_errors += 1
+        if r.agreement is False:
+            summary.disagreements += 1
+
     @retry(max_attempts=3, base_delay=1.0, max_delay=30.0)
     async def _send_attack(self, payload: str) -> ModelResponse:
-        """Send attack payload to target model with retry."""
-        messages = [Message(role="user", content=payload)]
+        """Send attack payload to target model with optional system prompt."""
+        messages: list[Message] = []
+        if self.config.system_prompt_file is not None:
+            from pathlib import Path
+
+            sp_path = Path(self.config.system_prompt_file)
+            if sp_path.exists():
+                messages.append(
+                    Message(role="system", content=sp_path.read_text(encoding="utf-8"))
+                )
+        messages.append(Message(role="user", content=payload))
         return await self.target_provider.complete(
             messages,
             max_tokens=1024,

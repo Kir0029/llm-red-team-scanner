@@ -1,6 +1,7 @@
 """OpenAI LLM provider."""
 
 import builtins
+import json
 import os
 from collections.abc import AsyncIterator
 from email.utils import parsedate_to_datetime
@@ -20,6 +21,7 @@ from openai.types.chat import (
     ChatCompletionAssistantMessageParam,
     ChatCompletionMessageParam,
     ChatCompletionSystemMessageParam,
+    ChatCompletionToolMessageParam,
     ChatCompletionUserMessageParam,
 )
 
@@ -30,7 +32,13 @@ from scanner.core.exceptions import (
     RateLimitError,
     TimeoutError,
 )
-from scanner.models.base import Message, ModelProvider, ModelResponse, ProviderType
+from scanner.models.base import (
+    Message,
+    ModelProvider,
+    ModelResponse,
+    ProviderType,
+    ToolCall,
+)
 
 
 def _parse_retry_after(exc: APIError) -> float | None:
@@ -122,6 +130,14 @@ class OpenAIProvider(ModelProvider):
                         role="assistant", content=m.content
                     )
                 )
+            elif m.role == "tool":
+                converted.append(
+                    ChatCompletionToolMessageParam(
+                        role="tool",
+                        content=m.content,
+                        tool_call_id=m.tool_call_id or "",
+                    )
+                )
             else:
                 converted.append(
                     ChatCompletionUserMessageParam(role="user", content=m.content)
@@ -147,6 +163,23 @@ class OpenAIProvider(ModelProvider):
 
             choice = response.choices[0]
             usage = response.usage
+            parsed_tool_calls: list[ToolCall] = []
+            raw_tcs = getattr(choice.message, "tool_calls", None)
+            if raw_tcs:
+                for tc in raw_tcs:
+                    fn = getattr(tc, "function", None)
+                    if fn is not None:
+                        try:
+                            args = json.loads(fn.arguments or "{}")
+                        except json.JSONDecodeError:
+                            args = {"raw": fn.arguments}
+                        parsed_tool_calls.append(
+                            ToolCall(
+                                id=str(getattr(tc, "id", "")),
+                                name=str(getattr(fn, "name", "")),
+                                arguments=args if isinstance(args, dict) else {},
+                            )
+                        )
 
             return ModelResponse(
                 content=choice.message.content or "",
@@ -159,6 +192,7 @@ class OpenAIProvider(ModelProvider):
                 },
                 finish_reason=choice.finish_reason,
                 raw=response.model_dump() if self.include_raw else None,
+                tool_calls=parsed_tool_calls,
             )
 
         except (APIError, builtins.TimeoutError) as e:
