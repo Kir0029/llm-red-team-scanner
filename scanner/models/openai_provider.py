@@ -104,6 +104,9 @@ class OpenAIProvider(ModelProvider):
         provider_type: ProviderType = ProviderType.OPENAI,
     ) -> None:
         super().__init__(model=model, provider_type=provider_type)
+        self._error_context = (
+            "Google AI" if provider_type == ProviderType.GOOGLE else "OpenAI"
+        )
         if provider_type == ProviderType.GOOGLE:
             self.api_key = (
                 api_key
@@ -252,7 +255,7 @@ class OpenAIProvider(ModelProvider):
             )
 
         except (APIError, builtins.TimeoutError) as e:
-            raise _map_openai_error(e, "OpenAI") from e
+            raise _map_openai_error(e, self._error_context) from e
 
     async def stream(
         self,
@@ -281,7 +284,7 @@ class OpenAIProvider(ModelProvider):
                     break
 
         except (APIError, builtins.TimeoutError) as e:
-            raise _map_openai_error(e, "OpenAI streaming") from e
+            raise _map_openai_error(e, f"{self._error_context} streaming") from e
 
     async def health_check(self) -> bool:
         """Check if OpenAI API is reachable and key is valid."""

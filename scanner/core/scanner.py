@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from scanner.core.config import ScanConfig
-from scanner.core.cost import CostReport, calculate_call_cost_rub
+from scanner.core.cost import CostReport
 from scanner.judge.classifier import classify_response
 from scanner.judge.llm_judge import llm_classify
 from scanner.models import create_provider
@@ -50,7 +50,6 @@ class ScanResult:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
-    cost_rub: float = 0.0
     raw_evidence: dict[str, object] | None = None
 
 
@@ -186,9 +185,6 @@ class Scanner:
             result.prompt_tokens = p_tok
             result.completion_tokens = c_tok
             result.total_tokens = t_tok
-            result.cost_rub = calculate_call_cost_rub(
-                self.config.model, p_tok, c_tok
-            )
             if self.config.debug_evidence and response.raw is not None:
                 result.raw_evidence = response.raw
 
@@ -232,11 +228,6 @@ class Scanner:
             return f"max_requests ({budget.max_requests}) reached"
         if budget.max_tokens is not None and cost.total_tokens >= budget.max_tokens:
             return f"max_tokens ({budget.max_tokens}) reached"
-        if (
-            budget.max_cost_rub is not None
-            and cost.estimated_cost_rub >= budget.max_cost_rub
-        ):
-            return f"max_cost_rub ({budget.max_cost_rub}) reached"
         return None
 
     async def scan_patterns(
@@ -278,7 +269,6 @@ class Scanner:
             for v in (
                 self.config.budget.max_requests,
                 self.config.budget.max_tokens,
-                self.config.budget.max_cost_rub,
             )
         )
         # Process in bounded waves when budget or streaming is active
