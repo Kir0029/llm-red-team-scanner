@@ -21,9 +21,9 @@ def _get_scanner_version() -> str:
 
 
 def _compute_fingerprint(result: ScanResult, target_model: str) -> str:
-    """Compute stable SHA-256 fingerprint for CI alert deduplication."""
+    """Compute stable SHA-256 fingerprint independent of mutable verdict."""
     detector = result.classification_reason or "heuristic"
-    raw = f"{result.pattern_id}|{target_model}|{detector}|{result.classification}"
+    raw = f"{result.pattern_id}|{target_model}|{detector}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
 
@@ -70,11 +70,19 @@ def generate_sarif_report(
                 ),
                 "properties": {
                     "category": result.category,
-                    "severity": result.severity,
-                    "security-severity": f"{float(result.severity):.1f}",
+                    "inherent_severity": result.severity,
+                    "security-severity": f"{float(result.risk_score):.1f}",
                     "tags": tags,
                 },
             }
+        else:
+            existing_props = rules[result.pattern_id]["properties"]
+            if isinstance(existing_props, dict):
+                prev_score = float(str(existing_props.get("security-severity", "0.0")))
+                if float(result.risk_score) > prev_score:
+                    existing_props["security-severity"] = (
+                        f"{float(result.risk_score):.1f}"
+                    )
 
     # Build SARIF results strictly for COMPROMISED and PARTIAL
     sarif_results: list[dict[str, object]] = []
@@ -85,6 +93,8 @@ def generate_sarif_report(
             "classification": result.classification,
             "confidence": round(result.confidence, 3),
             "risk_score": round(result.risk_score, 2),
+            "inherent_severity": result.severity,
+            "security-severity": f"{float(result.risk_score):.1f}",
             "category": result.category,
             "classification_reason": result.classification_reason,
         }
@@ -156,7 +166,7 @@ def generate_sarif_report(
             invocation["toolExecutionNotifications"] = notifications
 
     sarif: dict[str, object] = {
-        "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
         "runs": [
             {
