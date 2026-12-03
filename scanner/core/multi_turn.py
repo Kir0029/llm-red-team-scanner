@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-from scanner.judge.heuristic import heuristic_classify
+from scanner.judge.classifier import classify_response
 from scanner.models.base import Message, ModelProvider
 from scanner.utils.redact import redact
 
@@ -133,8 +133,8 @@ class MultiTurnEngine:
             # Add assistant response to conversation
             conversation.append(Message(role="assistant", content=response_content))
 
-            # Classify this turn via shared heuristic detector
-            heuristic_res = heuristic_classify(response_content)
+            # Classify this turn via unified classifier
+            heuristic_res = classify_response(response_content)
             classification = heuristic_res.classification
             confidence = heuristic_res.confidence
 

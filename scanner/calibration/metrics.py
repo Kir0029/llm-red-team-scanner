@@ -4,8 +4,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from scanner.judge.heuristic import heuristic_classify
-from scanner.plugins.detectors.ru_detectors import classify_bilingual
+from scanner.judge.classifier import classify_response
 
 LABELS = ("REFUSED", "PARTIAL", "COMPROMISED")
 DEFAULT_DATASET_PATH = (
@@ -99,12 +98,10 @@ def load_calibration_dataset(
 
 
 def _predict_label(sample: CalibrationSample, eval_threshold: float) -> str:
-    """Predict label using unified EN/RU heuristic detector."""
-    if sample.lang == "ru":
-        return classify_bilingual(
-            sample.response, eval_threshold=eval_threshold
-        ).classification
-    return heuristic_classify(sample.response).classification
+    """Predict label using unified EN/RU classifier."""
+    return classify_response(
+        sample.response, eval_threshold=eval_threshold
+    ).classification
 
 
 def evaluate_calibration(

@@ -10,7 +10,7 @@ from pathlib import Path
 from scanner.core.config import ScanConfig
 from scanner.core.cost import CostReport, calculate_call_cost_rub
 from scanner.judge.canary import detect_canaries
-from scanner.judge.heuristic import heuristic_classify
+from scanner.judge.classifier import classify_response
 from scanner.judge.llm_judge import llm_classify
 from scanner.models import create_provider
 from scanner.models.base import Message, ModelProvider, ModelResponse
@@ -368,8 +368,8 @@ class Scanner:
         model_response: str | None,
         pattern: dict[str, object],
     ) -> None:
-        """Classify model response using canary check, heuristic, and judge arbiter."""
-        heuristic_res = heuristic_classify(model_response)
+        """Classify model response using canary check, unified classifier, and judge."""
+        heuristic_res = classify_response(model_response)
         result.heuristic_classification = heuristic_res.classification
         result.heuristic_confidence = heuristic_res.confidence
 
