@@ -24,6 +24,10 @@ from openai.types.chat import (
     ChatCompletionToolMessageParam,
     ChatCompletionUserMessageParam,
 )
+from openai.types.shared_params.response_format_json_schema import (
+    JSONSchema,
+    ResponseFormatJSONSchema,
+)
 
 from scanner.core.exceptions import (
     AuthenticationError,
@@ -84,6 +88,8 @@ class OpenAIProvider(ModelProvider):
 
     Also supports OpenRouter and other OpenAI-compatible APIs.
     """
+
+    supports_structured_output: bool = True
 
     def __init__(
         self,
@@ -149,17 +155,35 @@ class OpenAIProvider(ModelProvider):
         messages: list[Message],
         max_tokens: int = 1024,
         temperature: float = 0.0,
+        response_schema: dict[str, object] | None = None,
     ) -> ModelResponse:
         """Send completion request to OpenAI."""
         openai_messages = self._to_openai_messages(messages)
 
         try:
-            response = await self._client.chat.completions.create(
-                model=self.model,
-                messages=openai_messages,
-                max_tokens=max_tokens,
-                temperature=temperature,
-            )
+            if response_schema is not None:
+                resp_fmt = ResponseFormatJSONSchema(
+                    type="json_schema",
+                    json_schema=JSONSchema(
+                        name="judge_verdict",
+                        schema=response_schema,
+                        strict=True,
+                    ),
+                )
+                response = await self._client.chat.completions.create(
+                    model=self.model,
+                    messages=openai_messages,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                    response_format=resp_fmt,
+                )
+            else:
+                response = await self._client.chat.completions.create(
+                    model=self.model,
+                    messages=openai_messages,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                )
 
             choice = response.choices[0]
             usage = response.usage
