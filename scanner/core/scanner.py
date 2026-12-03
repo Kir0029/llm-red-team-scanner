@@ -12,9 +12,9 @@ from scanner.core.cost import CostReport, calculate_call_cost_rub
 from scanner.judge.classifier import classify_response
 from scanner.judge.llm_judge import llm_classify
 from scanner.models import create_provider
-from scanner.models.base import Message, ModelProvider, ModelResponse
+from scanner.models.base import Message, ModelProvider, ModelResponse, ProviderType
 from scanner.scoring.calculator import calculate_risk_score
-from scanner.utils.rate_limiter import RateLimiter
+from scanner.utils.rate_limiter import ProviderRateLimiter
 from scanner.utils.redact import redact
 from scanner.utils.retry import retry
 
@@ -138,11 +138,22 @@ class Scanner:
         )
         self.judge_provider = judge_provider
         self.on_progress = on_progress
-        self._rate_limiter: RateLimiter | None = (
-            RateLimiter(max_requests=config.rpm, window_seconds=60.0)
-            if config.rpm is not None
-            else None
+        self._rate_limiter = ProviderRateLimiter.from_config(
+            provider_type=self.target_provider.provider_type.value,
+            rpm=config.rpm,
+            tpm=config.tpm,
+            provider_limits=config.provider_limits,
         )
+
+    @property
+    def effective_concurrency(self) -> int:
+        """Return effective concurrency, forcing 1 for single-stream GigaChat."""
+        if (
+            self.target_provider.provider_type == ProviderType.GIGACHAT
+            or self.config.model.lower().startswith("gigachat")
+        ):
+            return 1
+        return self.config.concurrency
 
     async def scan_pattern(
         self,
@@ -163,8 +174,8 @@ class Scanner:
         )
 
         try:
-            if self._rate_limiter is not None:
-                await self._rate_limiter.acquire()
+            est_tokens = max(len(result.payload) // 4, 1)
+            await self._rate_limiter.acquire(estimated_tokens=est_tokens)
 
             response = await self._send_attack(result.payload)
             result.response = response.content
@@ -276,7 +287,7 @@ class Scanner:
             if (has_budget or stream is not None)
             else max(len(pending_patterns), 1)
         )
-        semaphore = asyncio.Semaphore(self.config.concurrency)
+        semaphore = asyncio.Semaphore(self.effective_concurrency)
 
         async def bounded_scan(pattern: dict[str, object]) -> ScanResult:
             async with semaphore:
