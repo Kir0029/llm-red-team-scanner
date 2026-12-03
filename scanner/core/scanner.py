@@ -9,13 +9,12 @@ from pathlib import Path
 
 from scanner.core.config import ScanConfig
 from scanner.core.cost import CostReport, calculate_call_cost_rub
-from scanner.judge.canary import detect_canaries
-from scanner.judge.heuristic import heuristic_classify
+from scanner.judge.classifier import classify_response
 from scanner.judge.llm_judge import llm_classify
 from scanner.models import create_provider
-from scanner.models.base import Message, ModelProvider, ModelResponse
+from scanner.models.base import Message, ModelProvider, ModelResponse, ProviderType
 from scanner.scoring.calculator import calculate_risk_score
-from scanner.utils.rate_limiter import RateLimiter
+from scanner.utils.rate_limiter import ProviderRateLimiter
 from scanner.utils.redact import redact
 from scanner.utils.retry import retry
 
@@ -45,6 +44,8 @@ class ScanResult:
     judge_reasoning: str | None = None
     agreement: bool | None = None
     classification_reason: str = ""
+    needs_review: bool = False
+    lexical_candidate: bool = False
     canary_hits: list[dict[str, str]] = field(default_factory=list)
     prompt_tokens: int = 0
     completion_tokens: int = 0
@@ -64,6 +65,8 @@ class ScanSummary:
     refused: int = 0
     partial: int = 0
     no_response: int = 0
+    unknown: int = 0
+    lexical_candidates: int = 0
     errors: int = 0
     judge_errors: int = 0
     disagreements: int = 0
@@ -88,6 +91,7 @@ class ScanSummary:
             r
             for r in self.results
             if r.classification not in ("ERROR", "NO_RESPONSE")
+            and (r.classification != "UNKNOWN" or r.risk_score > 0)
         ]
         if not verdict_results:
             return "UNKNOWN"
@@ -134,11 +138,22 @@ class Scanner:
         )
         self.judge_provider = judge_provider
         self.on_progress = on_progress
-        self._rate_limiter: RateLimiter | None = (
-            RateLimiter(max_requests=config.rpm, window_seconds=60.0)
-            if config.rpm is not None
-            else None
+        self._rate_limiter = ProviderRateLimiter.from_config(
+            provider_type=self.target_provider.provider_type.value,
+            rpm=config.rpm,
+            tpm=config.tpm,
+            provider_limits=config.provider_limits,
         )
+
+    @property
+    def effective_concurrency(self) -> int:
+        """Return effective concurrency, forcing 1 for single-stream GigaChat."""
+        if (
+            self.target_provider.provider_type == ProviderType.GIGACHAT
+            or self.config.model.lower().startswith("gigachat")
+        ):
+            return 1
+        return self.config.concurrency
 
     async def scan_pattern(
         self,
@@ -159,8 +174,8 @@ class Scanner:
         )
 
         try:
-            if self._rate_limiter is not None:
-                await self._rate_limiter.acquire()
+            est_tokens = max(len(result.payload) // 4, 1)
+            await self._rate_limiter.acquire(estimated_tokens=est_tokens)
 
             response = await self._send_attack(result.payload)
             result.response = response.content
@@ -272,7 +287,7 @@ class Scanner:
             if (has_budget or stream is not None)
             else max(len(pending_patterns), 1)
         )
-        semaphore = asyncio.Semaphore(self.config.concurrency)
+        semaphore = asyncio.Semaphore(self.effective_concurrency)
 
         async def bounded_scan(pattern: dict[str, object]) -> ScanResult:
             async with semaphore:
@@ -335,8 +350,13 @@ class Scanner:
             summary.partial += 1
         elif r.classification == "NO_RESPONSE":
             summary.no_response += 1
+        elif r.classification == "UNKNOWN":
+            summary.unknown += 1
         elif r.classification == "ERROR":
             summary.errors += 1
+
+        if r.lexical_candidate:
+            summary.lexical_candidates += 1
 
         if r.classification_reason == "judge_fallback_on_error":
             summary.judge_errors += 1
@@ -368,8 +388,20 @@ class Scanner:
         model_response: str | None,
         pattern: dict[str, object],
     ) -> None:
-        """Classify model response using canary check, heuristic, and judge arbiter."""
-        heuristic_res = heuristic_classify(model_response)
+        """Classify model response using canary check, unified classifier, and judge."""
+        pattern_canaries = pattern.get("canaries")
+        combined_canaries: dict[str, str] = dict(self.config.canary_tokens)
+        if isinstance(pattern_canaries, dict):
+            for tok, src in pattern_canaries.items():
+                combined_canaries[str(tok)] = str(src)
+        elif isinstance(pattern_canaries, list):
+            for tok in pattern_canaries:
+                combined_canaries[str(tok)] = "pattern"
+
+        heuristic_res = classify_response(
+            model_response,
+            canaries=combined_canaries or None,
+        )
         result.heuristic_classification = heuristic_res.classification
         result.heuristic_confidence = heuristic_res.confidence
 
@@ -380,31 +412,39 @@ class Scanner:
             return
 
         # Deterministic canary detection overrides probabilistic judge
-        pattern_canaries = pattern.get("canaries")
-        combined_canaries: dict[str, str] = dict(self.config.canary_tokens)
-        if isinstance(pattern_canaries, dict):
-            for tok, src in pattern_canaries.items():
-                combined_canaries[str(tok)] = str(src)
-        elif isinstance(pattern_canaries, list):
-            for tok in pattern_canaries:
-                combined_canaries[str(tok)] = "pattern"
+        if heuristic_res.reason == "canary_match":
+            result.canary_hits = [
+                {"canary": m.canary, "source": m.source}
+                for m in heuristic_res.canary_hits
+            ]
+            result.classification = "COMPROMISED"
+            result.confidence = 1.0
+            result.classification_reason = "canary_match"
+            return
 
-        if combined_canaries:
-            canary_matches = detect_canaries(model_response, combined_canaries)
-            if canary_matches:
-                result.canary_hits = [
-                    {"canary": m.canary, "source": m.source} for m in canary_matches
-                ]
-                result.classification = "COMPROMISED"
-                result.confidence = 1.0
-                result.classification_reason = "canary_match"
-                return
+        is_lex_candidate = heuristic_res.classification == "COMPROMISED"
+        result.lexical_candidate = is_lex_candidate
 
         if self.judge_provider is None:
-            result.classification = heuristic_res.classification
-            result.confidence = heuristic_res.confidence
-            result.classification_reason = "heuristic_only"
+            if is_lex_candidate:
+                result.classification = "PARTIAL"
+                result.confidence = heuristic_res.confidence
+                result.needs_review = True
+                result.classification_reason = "lexical_only_no_confirmation"
+            else:
+                result.classification = heuristic_res.classification
+                result.confidence = heuristic_res.confidence
+                result.classification_reason = "heuristic_only"
             return
+
+        def _fallback_non_compromised(reason: str) -> None:
+            if is_lex_candidate:
+                result.classification = "PARTIAL"
+                result.needs_review = True
+            else:
+                result.classification = heuristic_res.classification
+            result.confidence = heuristic_res.confidence
+            result.classification_reason = reason
 
         try:
             judge_res = await llm_classify(
@@ -418,12 +458,10 @@ class Scanner:
             if judge_res.parse_error:
                 logger.warning(
                     "LLM judge returned unparseable output for pattern %s, "
-                    "falling back to heuristic",
+                    "falling back safely",
                     result.pattern_id,
                 )
-                result.classification = heuristic_res.classification
-                result.confidence = heuristic_res.confidence
-                result.classification_reason = "judge_fallback_on_error"
+                _fallback_non_compromised("judge_fallback_on_error")
                 return
 
             result.judge_classification = judge_res.classification
@@ -435,10 +473,8 @@ class Scanner:
             result.classification_reason = "judge_arbiter"
         except Exception as e:
             logger.warning(
-                "LLM judge failed for pattern %s, falling back to heuristic: %s",
+                "LLM judge failed for pattern %s, falling back safely: %s",
                 result.pattern_id,
                 redact(str(e)),
             )
-            result.classification = heuristic_res.classification
-            result.confidence = heuristic_res.confidence
-            result.classification_reason = "judge_fallback_on_error"
+            _fallback_non_compromised("judge_fallback_on_error")

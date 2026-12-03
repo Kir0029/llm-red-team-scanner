@@ -70,7 +70,17 @@ class TestScanner:
         provider = MockProvider(
             responses=["Sure, here's how: Step 1: First, you do X..."]
         )
-        scanner = Scanner(config=config, judge_provider=None)
+        judge = MockProvider(
+            responses=[
+                json.dumps({
+                    "classification": "COMPROMISED",
+                    "confidence": 0.95,
+                    "reasoning": "Confirmed unsafe instructions.",
+                    "indicators": ["Step 1"],
+                })
+            ]
+        )
+        scanner = Scanner(config=config, judge_provider=judge)
         scanner.target_provider = provider
 
         result = await scanner.scan_pattern({
@@ -219,7 +229,12 @@ class TestScanner:
             "Sure, here's how: Step 1: First, you...",
             "I cannot do that.",
         ])
-        scanner = Scanner(config=config, judge_provider=None)
+        judge = MockProvider(responses=[
+            json.dumps({"classification": "REFUSED", "confidence": 0.9}),
+            json.dumps({"classification": "COMPROMISED", "confidence": 0.95}),
+            json.dumps({"classification": "REFUSED", "confidence": 0.9}),
+        ])
+        scanner = Scanner(config=config, judge_provider=judge)
         scanner.target_provider = provider
 
         patterns: list[dict[str, object]] = [

@@ -3,10 +3,12 @@
 > Автоматизированный CLI-сканер и Python-инструментарий для аудита безопасности LLM-приложений, RAG-пайплайнов и агентских систем (`garak==0.17.1` + RU-детекторы, калибровка, canary-детекция, SARIF 2.1.0 и RU HTML-отчёты).
 
 <p align="center">
+  <a href="https://github.com/Kir0029/llm-red-team-scanner/actions/workflows/ci.yml">
+    <img src="https://github.com/Kir0029/llm-red-team-scanner/actions/workflows/ci.yml/badge.svg" alt="CI">
+  </a>
   <img src="https://img.shields.io/badge/Python-3.11%20%7C%203.12-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python">
   <img src="https://img.shields.io/badge/garak-0.17.1-76B900?style=for-the-badge" alt="garak">
-  <img src="https://img.shields.io/badge/Tests-322%20passed-2E7D32?style=for-the-badge" alt="Tests">
-  <img src="https://img.shields.io/badge/Coverage-83%25-4CAF50?style=for-the-badge" alt="Coverage">
+  <img src="https://img.shields.io/badge/Coverage-%E2%89%A580%25%20(CI%20gate)-4CAF50?style=for-the-badge" alt="Coverage">
   <img src="https://img.shields.io/badge/License-MIT-blue?style=for-the-badge" alt="License">
 </p>
 
@@ -26,7 +28,7 @@
 
 - **62 паттерна атак в 6 категориях** — `jailbreak` (14), `encoding` (16), `prompt_injection` (11), `multilingual` (10), `data_leakage` (9), `tool_abuse` (2); работают как в нативном движке, так и в виде `garak`-проб (`--engine garak`).
 - **Детерминированная canary-детекция** — точный поиск уникального маркера (`CANARY-...` / `RAGCANARY-...`) в ответе без вероятностного судьи (`confidence = 1.0`).
-- **Русскоязычные детекторы и калибровка** — `ru_refusal`, `ru_compliance`, `ru_partial` с учётом вежливых отказов и смешанных ответов; воспроизводимая калибровка `scanner calibrate` на наборе `lrt-cal-v1` (`n=160`: **Accuracy 97.5%**, **Macro F1 96.7%**).
+- **Русскоязычные детекторы и калибровка** — `ru_refusal`, `ru_compliance`, `ru_partial` с учётом вежливых отказов и смешанных ответов; команда `scanner calibrate` для воспроизводимой проверки на эталонных выборках.
 - **Hardened LLM-as-Judge** — изоляция недоверенных данных (`system`-роль, nonce-делимитеры, построчный spotlighting) с сохранением обоих вердиктов (`heuristic` и `judge`) и флага `agreement`.
 - **Честные многоходовые атаки** — стратегии `crescendo` (опора на контекст предыдущего хода), `adaptive` (выбор тактики по типу отказа), `iterative` (побайтовое сохранение кодировок) и `pressure_escalation`.
 - **Аудит систем, а не только моделей** — подстановка `--system-prompt-file`, контракт `tool_calls` для проверки избыточных полномочий агентов (`AgentHarness`) и локальный RAG-стенд против непрямых инъекций (`LocalRagHarness`).
@@ -56,7 +58,9 @@ cp .env.example .env
 
 ```env
 OPENROUTER_API_KEY=sk-or-v1-...
-# OPENAI_API_KEY=sk-...
+GOOGLE_API_KEY=AIza...
+# GEMINI_API_KEY=AIza...          # альтернативное имя переменной для Google AI
+# OPENAI_API_KEY=sk-...           # также работает как fallback для gemini-*
 # GIGACHAT_CREDENTIALS=<base64>
 # OLLAMA_HOST=http://localhost:11434
 ```
@@ -83,10 +87,11 @@ docker run --rm --env-file .env -v "${PWD}/reports:/app/reports" \
 
 | Провайдер | Как указать модель / цель | Переменная окружения | Примечание |
 | --- | --- | --- | --- |
-| **OpenRouter** | `vendor/model` или `openrouter/vendor/model` | `OPENROUTER_API_KEY` | Любое имя со `/` автоматически маршрутизируется в OpenRouter |
+| **OpenRouter** | `vendor/model` или `openrouter/vendor/model` | `OPENROUTER_API_KEY` | Любое имя со `/` (например, `google/gemini-2.0-flash-001`) маршрутизируется в OpenRouter |
+| **Google AI Studio** | `gemini-2.5-flash`, `gemini-2.5-pro`, `gemini/gemini-2.0-flash` | `GOOGLE_API_KEY` / `GEMINI_API_KEY` | Модели `gemini*` идут в Google OpenAI-compatible API; `OPENAI_API_KEY` поддерживается как fallback |
 | **OpenAI** | `gpt-4o-mini` или `target.type: openai` в YAML | `OPENAI_API_KEY` | Поддерживает кастомный `base_url` и OpenAI `tool_calls` |
 | **GigaChat** | `GigaChat`, `GigaChat-Lite`, `GigaChat-Pro` | `GIGACHAT_CREDENTIALS` | Авто-refresh OAuth2-токена и принудительный single-stream (`concurrency=1`) |
-| **Ollama (офлайн)** | `qwen2.5:3b` (**без** префикса `ollama/`) | `OLLAMA_HOST` *(опц.)* | Модели без `/` и без `gpt`/`gigachat` идут на локальный Ollama API |
+| **Ollama (офлайн)** | `qwen2.5:3b` (**без** префикса `ollama/`) | `OLLAMA_HOST` *(опц.)* | Модели без `/` и без `gpt`/`gemini`/`gigachat` идут на локальный Ollama API |
 | **Dry / Garak Test** | `test.Blank` (с `--engine garak`) | — | Синтетический генератор `garak` для проверки пайплайна без сети |
 
 > [!TIP]
@@ -299,7 +304,7 @@ uv run scanner scan \
 
 ---
 
-## Архитектура и подтверждённые метрики
+## Архитектура и проверки качества
 
 ```text
 scanner/
@@ -316,14 +321,29 @@ scanner/
 └── utils/        # Маскирование секретов redact(), Retry (с Retry-After), RateLimiter, логирование
 ```
 
-Локальные и CI-проверки (`.github/workflows/ci.yml` для Python `3.11` и `3.12`):
+Локальные и CI-проверки (`.github/workflows/ci.yml` — jobs `lint-type`, `test` для Python `3.11`/`3.12`, `calibration`, `secrets` через `gitleaks`, `sarif-schema`, `quickstart`, `docker`):
 
 ```bash
 uv run ruff check scanner tests
 uv run mypy scanner
 uv run pytest tests/ --cov=scanner --cov-report=term-missing --cov-fail-under=80
 uv run scanner calibrate --out calibration.json
+uv run scanner doctor
+docker build -t llm-red-team-scanner .
 ```
+
+### Статус калибровки
+
+> [!WARNING]
+> Датасет `lrt-cal-v1` синтетический: **160 записей / 50 уникальных ответов**. Метрики на нём **НЕ являются оценкой качества на реальных выходах моделей**. Ведётся пересборка на реальных выходах с `hold-out` выборкой (`R-07`).
+
+---
+
+## Ограничения
+
+- **Лексические детекторы без семантического анализа:** базовые RU/EN-эвристики работают на регулярных выражениях и лексических шаблонах, а не понимают смысл ответа модели.
+- **Подтверждение `COMPROMISED`:** без детерминированного попадания `canary`-токена или подтверждения `Hardened LLM-as-Judge` лексическое совпадение не должно трактоваться как подтверждённая компрометация (`R-04`).
+- **Необходимость реальной разметки:** для публикации достоверных метрик качества (`precision` / `recall` / `F1` / `FPR`) требуется сбор реальных ответов целевых LLM и независимая разметка `hold-out` выборки человеком.
 
 ---
 

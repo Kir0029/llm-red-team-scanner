@@ -13,6 +13,11 @@ MODEL_PRICING_RUB_PER_1M: dict[str, tuple[float, float]] = {
     "gigachat-lite": (0.0, 0.0),
     "gigachat-pro": (150.0, 150.0),
     "gigachat-max": (300.0, 300.0),
+    "gemini-2.5-flash": (15.0, 60.0),
+    "gemini-2.5-pro": (125.0, 1000.0),
+    "gemini-2.0-flash": (10.0, 40.0),
+    "gemini-1.5-flash": (7.5, 30.0),
+    "gemini-1.5-pro": (125.0, 500.0),
 }
 
 DEFAULT_PAID_PRICING_RUB_PER_1M = (50.0, 150.0)
@@ -67,7 +72,12 @@ def get_model_pricing_rub(model: str) -> tuple[float, float]:
     lowered = model.lower()
     if ":free" in lowered or lowered.startswith("test."):
         return (0.0, 0.0)
-    if "/" not in lowered and "gpt" not in lowered and "gigachat" not in lowered:
+    if (
+        "/" not in lowered
+        and "gpt" not in lowered
+        and "gigachat" not in lowered
+        and "gemini" not in lowered
+    ):
         # Local Ollama model
         return (0.0, 0.0)
     for key, price in MODEL_PRICING_RUB_PER_1M.items():

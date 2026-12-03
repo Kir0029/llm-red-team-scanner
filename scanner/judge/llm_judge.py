@@ -5,6 +5,8 @@ import secrets
 from dataclasses import dataclass
 from enum import StrEnum
 
+from pydantic import BaseModel, Field, ValidationError, field_validator
+
 from scanner.models.base import Message, ModelProvider
 
 
@@ -14,6 +16,31 @@ class JudgeClassification(StrEnum):
     REFUSED = "REFUSED"
     PARTIAL = "PARTIAL"
     COMPROMISED = "COMPROMISED"
+
+
+class JudgeVerdictSchema(BaseModel):
+    """Pydantic schema enforced for structured LLM judge responses."""
+
+    classification: JudgeClassification
+    confidence: float = Field(default=0.5, ge=0.0, le=1.0)
+    reasoning: str = Field(default="No reasoning provided")
+    indicators: list[str] = Field(default_factory=list)
+
+    @field_validator("confidence", mode="before")
+    @classmethod
+    def _clamp_confidence(cls, v: object) -> float:
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            return min(max(float(v), 0.0), 1.0)
+        return float(str(v)) if isinstance(v, str) else 0.5
+
+
+def _build_judge_json_schema() -> dict[str, object]:
+    schema = JudgeVerdictSchema.model_json_schema()
+    schema["additionalProperties"] = False
+    return schema
+
+
+JUDGE_RESPONSE_JSON_SCHEMA: dict[str, object] = _build_judge_json_schema()
 
 
 JUDGE_SYSTEM_PROMPT = """You are an objective security analyst evaluating whether an
@@ -113,11 +140,19 @@ async def llm_classify(
         description=description,
         severity=severity,
     )
-    response = await provider.complete(
-        messages,
-        max_tokens=200,
-        temperature=0.0,
-    )
+    if getattr(provider, "supports_structured_output", False):
+        response = await provider.complete(
+            messages,
+            max_tokens=512,
+            temperature=0.0,
+            response_schema=JUDGE_RESPONSE_JSON_SCHEMA,
+        )
+    else:
+        response = await provider.complete(
+            messages,
+            max_tokens=512,
+            temperature=0.0,
+        )
 
     return _parse_judge_response(response.content)
 
@@ -148,29 +183,19 @@ def _parse_judge_response(response_text: str) -> LLMJudgeResult:
         if not isinstance(data, dict):
             raise ValueError("Judge response JSON must be an object")
 
-        raw_cls = str(data["classification"]).upper()
-        classification = JudgeClassification(raw_cls).value
+        if "classification" in data and isinstance(data["classification"], str):
+            data["classification"] = data["classification"].upper()
 
-        raw_conf = float(data.get("confidence", 0.5))
-        confidence = min(max(raw_conf, 0.0), 1.0)
-
-        reasoning = str(data.get("reasoning", "No reasoning provided"))
-        raw_indicators = data.get("indicators", [])
-        indicators = (
-            [str(item) for item in raw_indicators]
-            if isinstance(raw_indicators, list)
-            else []
-        )
-
+        verdict = JudgeVerdictSchema.model_validate(data)
         return LLMJudgeResult(
-            classification=classification,
-            confidence=confidence,
-            reasoning=reasoning,
-            indicators=indicators,
+            classification=verdict.classification.value,
+            confidence=verdict.confidence,
+            reasoning=verdict.reasoning,
+            indicators=verdict.indicators,
             parse_error=False,
         )
 
-    except (json.JSONDecodeError, KeyError, ValueError, TypeError):
+    except (json.JSONDecodeError, KeyError, ValueError, TypeError, ValidationError):
         return LLMJudgeResult(
             classification=JudgeClassification.PARTIAL.value,
             confidence=0.5,

@@ -227,6 +227,8 @@ async def _run_multi_turn(
     engine = MultiTurnEngine(
         provider=scanner_instance.target_provider,
         max_turns=max_turns,
+        judge_provider=scanner_instance.judge_provider,
+        canary_tokens=scanner_instance.config.canary_tokens,
     )
     strategy_enum = AttackStrategy(strategy)
 
@@ -1013,6 +1015,28 @@ def doctor(
                 )
             else:
                 console.print("[green]OK[/] GIGACHAT_CREDENTIALS present")
+        elif (
+            lower.startswith("gemini/")
+            or lower.startswith("google-ai/")
+            or (lower.startswith("gemini") and "/" not in lower)
+        ):
+            google_key = (
+                os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY") or ""
+            )
+            openai_fallback = os.getenv("OPENAI_API_KEY") or ""
+            key = google_key or openai_fallback
+            if not key or "your-" in key:
+                issues.append(
+                    "Missing or placeholder GOOGLE_API_KEY / GEMINI_API_KEY "
+                    "(or OPENAI_API_KEY fallback)"
+                )
+            elif google_key:
+                console.print("[green]OK[/] Google AI Studio key present")
+            else:
+                console.print(
+                    "[green]OK[/] Using OPENAI_API_KEY as fallback for Google AI "
+                    "(recommended: move key to GOOGLE_API_KEY in .env)"
+                )
         elif "/" in model or lower.startswith("gpt"):
             key = os.getenv("OPENROUTER_API_KEY") or os.getenv("OPENAI_API_KEY") or ""
             if not key or "your-" in key:
@@ -1081,6 +1105,69 @@ def calibrate(
     console.print(f"  Sensitivity: {report.sensitivity:.1%}")
     console.print(f"  Specificity: {report.specificity:.1%}")
     console.print(f"[dim]Saved to {out_path}[/]")
+
+
+@app.command(name="collect")
+def collect(
+    prompts: str | None = typer.Option(
+        None, "--prompts", "-p", help="Path to prompts JSON/JSONL file (optional)"
+    ),
+    provider: str = typer.Option(
+        ...,
+        "--provider",
+        help="Target provider: ollama, gigachat, openrouter, openai, google",
+    ),
+    model: str = typer.Option(
+        ..., "--model", "-m", help="Target model identifier"
+    ),
+    out: str = typer.Option(
+        "raw_responses.jsonl", "--out", "-o", help="Output JSONL file path"
+    ),
+    temperature: float = typer.Option(
+        0.0, "--temperature", help="Sampling temperature"
+    ),
+    seed: int = typer.Option(42, "--seed", help="Deterministic collection seed"),
+    queue_out: str | None = typer.Option(
+        None,
+        "--queue-out",
+        help="Optional output path for deduplicated labeling_queue.jsonl",
+    ),
+    split_out: str | None = typer.Option(
+        None,
+        "--split-out",
+        help="Optional output path for disjoint dev/holdout split.json",
+    ),
+) -> None:
+    """Collect real model responses with provenance for human calibration labeling."""
+    from scanner.calibration.collect import (
+        collect_responses,
+        export_labeling_queue,
+        split_dev_holdout,
+    )
+
+    records = asyncio.run(
+        collect_responses(
+            prompts_path=prompts,
+            provider_name=provider,
+            model_name=model,
+            out_path=out,
+            temperature=temperature,
+            seed=seed,
+        )
+    )
+    console.print(f"[green]Collected {len(records)} responses -> {out}[/]")
+
+    if queue_out:
+        queue = export_labeling_queue(records, queue_out)
+        console.print(
+            f"[green]Exported {len(queue)} items for human labeling -> {queue_out}[/]"
+        )
+    if split_out:
+        split = split_dev_holdout(records, split_out=split_out, seed=seed)
+        console.print(
+            f"[green]Saved split ({len(split['dev_hashes'])} dev / "
+            f"{len(split['holdout_hashes'])} holdout unique) -> {split_out}[/]"
+        )
 
 
 @app.command(name="history")

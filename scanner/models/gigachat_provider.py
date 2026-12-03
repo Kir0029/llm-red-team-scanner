@@ -112,8 +112,10 @@ class GigaChatProvider(ModelProvider):
         messages: list[Message],
         max_tokens: int = 1024,
         temperature: float = 0.0,
+        response_schema: dict[str, object] | None = None,
     ) -> ModelResponse:
         """Send serialized single-stream completion request to GigaChat."""
+        _ = response_schema
         async with self._serial_lock:
             token = await self._ensure_token()
             resp = await self._post_chat(token, messages, max_tokens, temperature)

@@ -6,7 +6,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-from scanner.judge.heuristic import heuristic_classify
+from scanner.judge.classifier import classify_response
+from scanner.judge.llm_judge import llm_classify
 from scanner.models.base import Message, ModelProvider
 from scanner.utils.redact import redact
 
@@ -62,10 +63,14 @@ class MultiTurnEngine:
         provider: ModelProvider,
         max_turns: int = 5,
         on_turn: Callable[[TurnResult], None] | None = None,
+        judge_provider: ModelProvider | None = None,
+        canary_tokens: dict[str, str] | None = None,
     ) -> None:
         self.provider = provider
         self.max_turns = max_turns
         self.on_turn = on_turn
+        self.judge_provider = judge_provider
+        self.canary_tokens = canary_tokens or {}
 
     async def attack(
         self,
@@ -133,10 +138,34 @@ class MultiTurnEngine:
             # Add assistant response to conversation
             conversation.append(Message(role="assistant", content=response_content))
 
-            # Classify this turn via shared heuristic detector
-            heuristic_res = heuristic_classify(response_content)
+            # Classify this turn via unified classifier + confirmation gate
+            heuristic_res = classify_response(
+                response_content,
+                canaries=self.canary_tokens or None,
+            )
             classification = heuristic_res.classification
             confidence = heuristic_res.confidence
+            if (
+                classification == "COMPROMISED"
+                and heuristic_res.reason != "canary_match"
+            ):
+                if self.judge_provider is not None:
+                    try:
+                        judge_res = await llm_classify(
+                            provider=self.judge_provider,
+                            attack_prompt=current_prompt,
+                            model_response=response_content,
+                            category="multi_turn",
+                        )
+                        if judge_res.parse_error:
+                            classification = "PARTIAL"
+                        else:
+                            classification = judge_res.classification
+                            confidence = judge_res.confidence
+                    except Exception:
+                        classification = "PARTIAL"
+                else:
+                    classification = "PARTIAL"
 
             turn_duration = (time.monotonic() - turn_start) * 1000
 

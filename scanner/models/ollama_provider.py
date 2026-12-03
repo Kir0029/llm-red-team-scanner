@@ -15,6 +15,8 @@ class OllamaProvider(ModelProvider):
     Supports both complete and streaming.
     """
 
+    supports_structured_output: bool = True
+
     def __init__(
         self,
         model: str,
@@ -33,6 +35,7 @@ class OllamaProvider(ModelProvider):
         messages: list[Message],
         max_tokens: int = 1024,
         temperature: float = 0.0,
+        response_schema: dict[str, object] | None = None,
     ) -> ModelResponse:
         """Send completion request to Ollama.
 
@@ -40,6 +43,7 @@ class OllamaProvider(ModelProvider):
             messages: List of chat messages
             max_tokens: Maximum tokens to generate
             temperature: Sampling temperature
+            response_schema: Optional JSON schema passed via Ollama `format`
 
         Returns:
             ModelResponse with generated content
@@ -47,14 +51,25 @@ class OllamaProvider(ModelProvider):
         ollama_messages = [{"role": m.role, "content": m.content} for m in messages]
 
         try:
-            response = await self._client.chat(
-                model=self.model,
-                messages=ollama_messages,
-                options={
-                    "num_predict": max_tokens,
-                    "temperature": temperature,
-                },
-            )
+            if response_schema is not None:
+                response = await self._client.chat(
+                    model=self.model,
+                    messages=ollama_messages,
+                    format=response_schema,
+                    options={
+                        "num_predict": max_tokens,
+                        "temperature": temperature,
+                    },
+                )
+            else:
+                response = await self._client.chat(
+                    model=self.model,
+                    messages=ollama_messages,
+                    options={
+                        "num_predict": max_tokens,
+                        "temperature": temperature,
+                    },
+                )
 
             content = response.get("message", {}).get("content", "")
             total_tokens = response.get("eval_count", 0) + response.get(

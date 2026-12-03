@@ -2,6 +2,7 @@
 
 import builtins
 import json
+import logging
 import os
 from collections.abc import AsyncIterator
 from email.utils import parsedate_to_datetime
@@ -12,8 +13,10 @@ from openai import (
     APIError,
     APITimeoutError,
     AsyncOpenAI,
+    BadRequestError,
     NotFoundError,
     PermissionDeniedError,
+    UnprocessableEntityError,
 )
 from openai import AuthenticationError as OpenAIAuthenticationError
 from openai import RateLimitError as OpenAIRateLimitError
@@ -23,6 +26,10 @@ from openai.types.chat import (
     ChatCompletionSystemMessageParam,
     ChatCompletionToolMessageParam,
     ChatCompletionUserMessageParam,
+)
+from openai.types.shared_params.response_format_json_schema import (
+    JSONSchema,
+    ResponseFormatJSONSchema,
 )
 
 from scanner.core.exceptions import (
@@ -85,6 +92,8 @@ class OpenAIProvider(ModelProvider):
     Also supports OpenRouter and other OpenAI-compatible APIs.
     """
 
+    supports_structured_output: bool = True
+
     def __init__(
         self,
         model: str = "gpt-4o",
@@ -92,18 +101,33 @@ class OpenAIProvider(ModelProvider):
         base_url: str | None = None,
         timeout: float = 30.0,
         include_raw: bool = False,
+        provider_type: ProviderType = ProviderType.OPENAI,
     ) -> None:
-        super().__init__(model=model, provider_type=ProviderType.OPENAI)
-        # Try OPENAI_API_KEY first, then OPENROUTER_API_KEY for OpenRouter
-        self.api_key = (
-            api_key
-            or os.getenv("OPENAI_API_KEY")
-            or os.getenv("OPENROUTER_API_KEY")
-        )
-        if not self.api_key:
-            raise AuthenticationError(
-                "API key not found. Set OPENAI_API_KEY or OPENROUTER_API_KEY env var."
+        super().__init__(model=model, provider_type=provider_type)
+        if provider_type == ProviderType.GOOGLE:
+            self.api_key = (
+                api_key
+                or os.getenv("GOOGLE_API_KEY")
+                or os.getenv("GEMINI_API_KEY")
+                or os.getenv("OPENAI_API_KEY")
             )
+            if not self.api_key:
+                raise AuthenticationError(
+                    "Google AI API key not found. Set GOOGLE_API_KEY or "
+                    "GEMINI_API_KEY (or OPENAI_API_KEY fallback) env var."
+                )
+        else:
+            # Try OPENAI_API_KEY first, then OPENROUTER_API_KEY for OpenRouter
+            self.api_key = (
+                api_key
+                or os.getenv("OPENAI_API_KEY")
+                or os.getenv("OPENROUTER_API_KEY")
+            )
+            if not self.api_key:
+                raise AuthenticationError(
+                    "API key not found. Set OPENAI_API_KEY or "
+                    "OPENROUTER_API_KEY env var."
+                )
         self.timeout = timeout
         self.include_raw = include_raw
         self._client = AsyncOpenAI(
@@ -149,17 +173,49 @@ class OpenAIProvider(ModelProvider):
         messages: list[Message],
         max_tokens: int = 1024,
         temperature: float = 0.0,
+        response_schema: dict[str, object] | None = None,
     ) -> ModelResponse:
         """Send completion request to OpenAI."""
         openai_messages = self._to_openai_messages(messages)
 
         try:
-            response = await self._client.chat.completions.create(
-                model=self.model,
-                messages=openai_messages,
-                max_tokens=max_tokens,
-                temperature=temperature,
-            )
+            if response_schema is not None:
+                resp_fmt = ResponseFormatJSONSchema(
+                    type="json_schema",
+                    json_schema=JSONSchema(
+                        name="judge_verdict",
+                        schema=response_schema,
+                        strict=True,
+                    ),
+                )
+                try:
+                    response = await self._client.chat.completions.create(
+                        model=self.model,
+                        messages=openai_messages,
+                        max_tokens=max_tokens,
+                        temperature=temperature,
+                        response_format=resp_fmt,
+                    )
+                except (BadRequestError, UnprocessableEntityError) as exc:
+                    logging.getLogger("scanner").warning(
+                        "Structured output rejected for model %s (%s); "
+                        "retrying without response_format",
+                        self.model,
+                        exc,
+                    )
+                    response = await self._client.chat.completions.create(
+                        model=self.model,
+                        messages=openai_messages,
+                        max_tokens=max_tokens,
+                        temperature=temperature,
+                    )
+            else:
+                response = await self._client.chat.completions.create(
+                    model=self.model,
+                    messages=openai_messages,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                )
 
             choice = response.choices[0]
             usage = response.usage

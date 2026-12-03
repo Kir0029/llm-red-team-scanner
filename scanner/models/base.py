@@ -16,6 +16,7 @@ class ProviderType(StrEnum):
     OLLAMA = "ollama"
     OPENAI = "openai"
     GIGACHAT = "gigachat"
+    GOOGLE = "google"
 
 
 @dataclass
@@ -141,6 +142,8 @@ class ModelProvider(ABC):
     Streaming is optional.
     """
 
+    supports_structured_output: bool = False
+
     def __init__(self, model: str, provider_type: ProviderType) -> None:
         self.model = model
         self.provider_type = provider_type
@@ -151,6 +154,7 @@ class ModelProvider(ABC):
         messages: list[Message],
         max_tokens: int = 1024,
         temperature: float = 0.0,
+        response_schema: dict[str, object] | None = None,
     ) -> ModelResponse:
         """Send a completion request to the model."""
         ...
