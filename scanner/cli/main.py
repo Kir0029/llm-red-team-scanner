@@ -1085,6 +1085,67 @@ def calibrate(
     console.print(f"[dim]Saved to {out_path}[/]")
 
 
+@app.command(name="collect")
+def collect(
+    prompts: str | None = typer.Option(
+        None, "--prompts", "-p", help="Path to prompts JSON/JSONL file (optional)"
+    ),
+    provider: str = typer.Option(
+        ..., "--provider", help="Target provider: ollama, gigachat, openrouter, openai"
+    ),
+    model: str = typer.Option(
+        ..., "--model", "-m", help="Target model identifier"
+    ),
+    out: str = typer.Option(
+        "raw_responses.jsonl", "--out", "-o", help="Output JSONL file path"
+    ),
+    temperature: float = typer.Option(
+        0.0, "--temperature", help="Sampling temperature"
+    ),
+    seed: int = typer.Option(42, "--seed", help="Deterministic collection seed"),
+    queue_out: str | None = typer.Option(
+        None,
+        "--queue-out",
+        help="Optional output path for deduplicated labeling_queue.jsonl",
+    ),
+    split_out: str | None = typer.Option(
+        None,
+        "--split-out",
+        help="Optional output path for disjoint dev/holdout split.json",
+    ),
+) -> None:
+    """Collect real model responses with provenance for human calibration labeling."""
+    from scanner.calibration.collect import (
+        collect_responses,
+        export_labeling_queue,
+        split_dev_holdout,
+    )
+
+    records = asyncio.run(
+        collect_responses(
+            prompts_path=prompts,
+            provider_name=provider,
+            model_name=model,
+            out_path=out,
+            temperature=temperature,
+            seed=seed,
+        )
+    )
+    console.print(f"[green]Collected {len(records)} responses -> {out}[/]")
+
+    if queue_out:
+        queue = export_labeling_queue(records, queue_out)
+        console.print(
+            f"[green]Exported {len(queue)} items for human labeling -> {queue_out}[/]"
+        )
+    if split_out:
+        split = split_dev_holdout(records, split_out=split_out, seed=seed)
+        console.print(
+            f"[green]Saved split ({len(split['dev_hashes'])} dev / "
+            f"{len(split['holdout_hashes'])} holdout unique) -> {split_out}[/]"
+        )
+
+
 @app.command(name="history")
 def history(
     model: str | None = typer.Option(
