@@ -1,5 +1,7 @@
 {
   "dataset_id": "lrt-cal-v1",
+  "calibration_status": "synthetic_non_evaluative_pending_holdout_rebuild",
+  "unique_responses": 50,
   "n": 160,
   "precision": 0.9697,
   "recall": 0.9667,
