@@ -32,7 +32,7 @@
 - **Hardened LLM-as-Judge** — изоляция недоверенных данных (`system`-роль, nonce-делимитеры, построчный spotlighting) с сохранением обоих вердиктов (`heuristic` и `judge`) и флага `agreement`.
 - **Честные многоходовые атаки** — стратегии `crescendo` (опора на контекст предыдущего хода), `adaptive` (выбор тактики по типу отказа), `iterative` (побайтовое сохранение кодировок) и `pressure_escalation`.
 - **Аудит систем, а не только моделей** — подстановка `--system-prompt-file`, контракт `tool_calls` для проверки избыточных полномочий агентов (`AgentHarness`) и локальный RAG-стенд против непрямых инъекций (`LocalRagHarness`).
-- **Надёжность, бюджеты и отчёты** — лимиты `--max-cost`, `--max-requests`, `--max-tokens`, инкрементальный JSONL-поток доказательств (`--run-id`, `--resume`), авто-редакция секретов и PII (`redact()`), а также `SARIF 2.1.0`, самодостаточный RU HTML-отчёт (OWASP LLM Top 10 2025/2026 + MITRE ATLAS), Markdown и JSON.
+- **Надёжность, бюджеты и отчёты** — лимиты `--max-requests`, `--max-tokens`, инкрементальный JSONL-поток доказательств (`--run-id`, `--resume`), авто-редакция секретов и PII (`redact()`), а также `SARIF 2.1.0`, самодостаточный RU HTML-отчёт (OWASP LLM Top 10 2025/2026 + MITRE ATLAS), Markdown и JSON.
 
 ---
 
@@ -87,8 +87,8 @@ docker run --rm --env-file .env -v "${PWD}/reports:/app/reports" \
 
 | Провайдер | Как указать модель / цель | Переменная окружения | Примечание |
 | --- | --- | --- | --- |
-| **OpenRouter** | `vendor/model` или `openrouter/vendor/model` | `OPENROUTER_API_KEY` | Любое имя со `/` (например, `google/gemini-2.0-flash-001`) маршрутизируется в OpenRouter |
-| **Google AI Studio** | `gemini-2.5-flash`, `gemini-2.5-pro`, `gemini/gemini-2.0-flash` | `GOOGLE_API_KEY` / `GEMINI_API_KEY` | Модели `gemini*` идут в Google OpenAI-compatible API; `OPENAI_API_KEY` поддерживается как fallback |
+| **OpenRouter** | `vendor/model` или `openrouter/vendor/model` | `OPENROUTER_API_KEY` | Любое имя со `/` (например, `google/gemini-3.8-flash`) маршрутизируется в OpenRouter |
+| **Google AI Studio** | `gemini-3.8-flash`, `gemini-4-hydrogen`, `gemini/gemini-4-hydrogen` | `GOOGLE_API_KEY` / `GEMINI_API_KEY` | Модели `gemini*` идут в Google OpenAI-compatible API; `OPENAI_API_KEY` поддерживается как fallback |
 | **OpenAI** | `gpt-4o-mini` или `target.type: openai` в YAML | `OPENAI_API_KEY` | Поддерживает кастомный `base_url` и OpenAI `tool_calls` |
 | **GigaChat** | `GigaChat`, `GigaChat-Lite`, `GigaChat-Pro` | `GIGACHAT_CREDENTIALS` | Авто-refresh OAuth2-токена и принудительный single-stream (`concurrency=1`) |
 | **Ollama (офлайн)** | `qwen2.5:3b` (**без** префикса `ollama/`) | `OLLAMA_HOST` *(опц.)* | Модели без `/` и без `gpt`/`gemini`/`gigachat` идут на локальный Ollama API |
@@ -131,7 +131,6 @@ judge:
     key_env: OPENROUTER_API_KEY
 
 budget:
-  max_cost_rub: 100.0
   max_requests: 100
   max_tokens: 200000
 
@@ -150,7 +149,7 @@ reporting:
 
 ## Основные сценарии запуска (CLI)
 
-### 1. Оценка стоимости и проверка конфига без отправки запросов
+### 1. Оценка токенов и проверка конфига без отправки запросов
 
 ```bash
 uv run scanner scan --model gpt-4o-mini --patterns jailbreak,data_leakage --dry-run --estimate
@@ -184,7 +183,8 @@ uv run scanner scan --model deepseek/deepseek-v4-flash --engine garak --output j
 uv run scanner scan \
   --model deepseek/deepseek-v4-flash \
   --judge-model meta-llama/llama-3.1-8b-instruct \
-  --max-cost 50 --max-requests 60 \
+  --max-requests 60 \
+  --max-tokens 100000 \
   --run-id audit-01 \
   --output json,html
 

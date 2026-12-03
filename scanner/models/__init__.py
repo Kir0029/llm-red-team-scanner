@@ -35,10 +35,10 @@ def create_provider(
     """Factory function to create a model provider.
 
     Args:
-        model: Model name (e.g., 'qwen2.5:3b', 'gemini-2.5-flash')
-               For OpenRouter: 'openrouter/google/gemini-2.0-flash-001'
+        model: Model name (e.g., 'qwen2.5:3b', 'gemini-4-hydrogen')
+               For OpenRouter: 'openrouter/google/gemini-3.8-flash'
                Or any model with '/' (auto-detected as OpenRouter)
-               For Google AI Studio: 'gemini-2.5-flash', 'gemini/gemini-2.0-flash'
+               For Google AI Studio: 'gemini-4-hydrogen', 'gemini/gemini-3.8-flash'
         provider_type: Force provider ('ollama', 'openai', 'openrouter',
                       'google', 'gigachat'). If None, auto-detect from model name.
         **kwargs: Additional provider-specific arguments

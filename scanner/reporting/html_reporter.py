@@ -153,11 +153,10 @@ def generate_html_report(
 <h2>3. Находки и маппинг OWASP / MITRE ATLAS</h2>
 {findings_rows}
 
-<h2>4. Приложение: стоимость, токены и журнал ошибок</h2>
+<h2>4. Приложение: токены, запросы и журнал ошибок</h2>
 <p><strong>Запросов:</strong> {summary.cost.requests_made} |
 <strong>Токенов:</strong> {summary.cost.total_tokens}
 (prompt: {summary.cost.prompt_tokens}, completion: {summary.cost.completion_tokens}) |
-<strong>Оценка стоимости:</strong> {summary.cost.estimated_cost_rub:.4f} RUB |
 <strong>Флаги деградации:</strong> {degrad_text}</p>
 <ul>{errors_rows}</ul>
 </body>

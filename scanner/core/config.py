@@ -46,7 +46,6 @@ class RetryConfig(BaseModel):
 class BudgetConfig(BaseModel):
     """Execution budget guardrails."""
 
-    max_cost_rub: float | None = Field(default=None, gt=0.0)
     max_requests: int | None = Field(default=None, ge=1)
     max_tokens: int | None = Field(default=None, ge=1)
 

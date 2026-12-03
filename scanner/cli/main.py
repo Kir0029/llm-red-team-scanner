@@ -408,9 +408,6 @@ def scan(
     engine: str = typer.Option(
         "native", "--engine", help="Scan engine: native or garak"
     ),
-    max_cost: float | None = typer.Option(
-        None, "--max-cost", help="Max scan budget in RUB"
-    ),
     max_requests: int | None = typer.Option(
         None, "--max-requests", help="Max target LLM requests"
     ),
@@ -418,7 +415,7 @@ def scan(
         None, "--max-tokens", help="Max total tokens budget"
     ),
     estimate: bool = typer.Option(
-        False, "--estimate", help="Estimate token usage and cost without scanning"
+        False, "--estimate", help="Estimate request count and tokens without scanning"
     ),
     debug_evidence: bool = typer.Option(
         False, "--debug-evidence", help="Include raw provider payloads in evidence"
@@ -473,10 +470,8 @@ def scan(
         cli_overrides["dry_run"] = True
     if debug_evidence:
         cli_overrides["debug_evidence"] = True
-    if max_cost is not None or max_requests is not None or max_tokens is not None:
+    if max_requests is not None or max_tokens is not None:
         budget_override: dict[str, object] = {}
-        if max_cost is not None:
-            budget_override["max_cost_rub"] = max_cost
         if max_requests is not None:
             budget_override["max_requests"] = max_requests
         if max_tokens is not None:
@@ -522,7 +517,6 @@ def scan(
         console.print(f"  Repeats: {config.repeats}")
         console.print(f"  Estimated requests: {est.requests_made}")
         console.print(f"  Estimated tokens: {est.total_tokens}")
-        console.print(f"  Estimated cost (RUB): {est.estimated_cost_rub:.4f}")
         console.print(f"  Output dir: {safe_dump['output_dir']}")
         return
 

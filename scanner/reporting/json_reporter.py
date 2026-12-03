@@ -100,7 +100,6 @@ def _result_to_dict(result: ScanResult) -> dict[str, object]:
             "completion_tokens": result.completion_tokens,
             "total_tokens": result.total_tokens,
         },
-        "cost_rub": round(result.cost_rub, 4),
     }
     if result.raw_evidence is not None:
         data["raw_evidence"] = result.raw_evidence

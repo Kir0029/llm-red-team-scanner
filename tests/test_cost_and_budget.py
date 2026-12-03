@@ -54,11 +54,14 @@ class TestCostAndBudget:
         assert summary.cost.prompt_tokens == 80
         assert summary.cost.completion_tokens == 60
         assert summary.cost.total_tokens == 140
-        assert summary.cost.estimated_cost_rub > 0.0
+        assert summary.cost.requests_made == 2
+        assert not hasattr(summary.cost, "estimated_cost_rub")
         assert summary.results[0].raw_evidence is None
 
         report_data = json.loads(generate_json_report(summary))
         assert report_data["summary"]["cost"]["total_tokens"] == 140
+        assert "estimated_cost_rub" not in report_data["summary"]["cost"]
+        assert "cost_rub" not in report_data["results"][0]
         assert "raw_evidence" not in report_data["results"][0]
 
     async def test_max_tokens_budget_stops_gracefully_and_preserves_results(

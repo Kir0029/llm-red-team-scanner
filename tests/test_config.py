@@ -45,8 +45,8 @@ judge:
     name: yaml-judge
     key_env: JUDGE_KEY
 budget:
-  max_cost_rub: 300
   max_requests: 500
+  max_tokens: 50000
 policy:
   redact: true
 reporting:
@@ -91,7 +91,8 @@ provider_limits:
         assert cfg.base_url == "https://yaml.example.com/v1"
         assert cfg.judge_model == "yaml-judge"
         assert cfg.fail_on == "high"
-        assert cfg.budget.max_cost_rub == 300
+        assert cfg.budget.max_requests == 500
+        assert cfg.budget.max_tokens == 50000
         assert cfg.provider_limits["gigachat"]["rpm"] == 30
 
         # SecretStr hides secrets in repr, str, and json dump

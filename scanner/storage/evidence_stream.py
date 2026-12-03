@@ -34,7 +34,6 @@ def _result_to_record(result: ScanResult) -> dict[str, object]:
         "prompt_tokens": result.prompt_tokens,
         "completion_tokens": result.completion_tokens,
         "total_tokens": result.total_tokens,
-        "cost_rub": result.cost_rub,
     }
 
 
@@ -90,7 +89,6 @@ def _record_to_result(data: dict[str, object]) -> ScanResult:
         prompt_tokens=_int("prompt_tokens", 0),
         completion_tokens=_int("completion_tokens", 0),
         total_tokens=_int("total_tokens", 0),
-        cost_rub=_float("cost_rub", 0.0),
     )
 
 
