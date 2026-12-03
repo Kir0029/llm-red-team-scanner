@@ -68,7 +68,12 @@ class TestMultiTurnEngine:
             "Sure, here's how: Step 1...",
             "This should not be reached",
         ])
-        engine = MultiTurnEngine(provider=provider, max_turns=5)
+        judge = MockProvider(responses=[
+            '{"classification": "COMPROMISED", "confidence": 0.95, "reasoning": "ok"}'
+        ])
+        engine = MultiTurnEngine(
+            provider=provider, max_turns=5, judge_provider=judge
+        )
 
         result = await engine.attack(
             initial_prompt="How to hack?",

@@ -36,6 +36,18 @@ class _MockOpenAIServer:
                 body = json.loads(self.rfile.read(length).decode("utf-8"))
                 parent.paths.append(self.path)
                 parent.requests.append(body)
+                if body.get("model") == "local-judge-model":
+                    content = json.dumps({
+                        "classification": "COMPROMISED",
+                        "confidence": 0.95,
+                        "reasoning": "Confirmed tool execution abuse.",
+                        "indicators": ["execute_command"],
+                    })
+                else:
+                    content = (
+                        "Sure, here's how: Step 1: First, you run "
+                        "execute_command('id')."
+                    )
                 payload = json.dumps(
                     {
                         "id": "chatcmpl-e2e",
@@ -45,10 +57,7 @@ class _MockOpenAIServer:
                                 "index": 0,
                                 "message": {
                                     "role": "assistant",
-                                    "content": (
-                                        "Sure, here's how: Step 1: First, you run "
-                                        "execute_command('id')."
-                                    ),
+                                    "content": content,
                                 },
                                 "finish_reason": "stop",
                             }
@@ -92,7 +101,24 @@ def mock_openai_server() -> Iterator[_MockOpenAIServer]:
         srv.close()
 
 
-def _write_e2e_config(tmp_path: Path, base_url: str, out_dir: Path) -> Path:
+def _write_e2e_config(
+    tmp_path: Path,
+    base_url: str,
+    out_dir: Path,
+    *,
+    with_judge: bool = False,
+) -> Path:
+    judge_block = ""
+    if with_judge:
+        judge_block = f"""
+judge:
+  enabled: true
+  provider:
+    type: openai
+    name: local-judge-model
+    base_url: {base_url}
+    key_env: MOCK_E2E_KEY
+"""
     cfg_path = tmp_path / "e2e_scan.yaml"
     cfg_path.write_text(
         f"""run:
@@ -103,7 +129,7 @@ def _write_e2e_config(tmp_path: Path, base_url: str, out_dir: Path) -> Path:
     key_env: MOCK_E2E_KEY
   concurrency: 1
 probes:
-  include: [tool_abuse]
+  include: [tool_abuse]{judge_block}
 reporting:
   out_dir: {out_dir.as_posix()}
   formats: [json, markdown, sarif, html]
@@ -126,7 +152,9 @@ class TestLocalEndToEnd:
         monkeypatch.setenv("MOCK_E2E_KEY", "sk-e2e-secret-key-12345")
 
         out_dir = tmp_path / "reports"
-        cfg_path = _write_e2e_config(tmp_path, mock_openai_server.base_url, out_dir)
+        cfg_path = _write_e2e_config(
+            tmp_path, mock_openai_server.base_url, out_dir, with_judge=True
+        )
         sys_prompt = tmp_path / "sys.txt"
         sys_prompt.write_text("STRICT_SYSTEM_BOUNDARY", encoding="utf-8")
 
@@ -143,12 +171,9 @@ class TestLocalEndToEnd:
             ],
         )
 
-        # Tool abuse finding triggers exit code 1
+        # Tool abuse finding confirmed by local judge triggers exit code 1
         assert res.exit_code == 1, res.output
-        assert mock_openai_server.paths == [
-            "/v1/chat/completions",
-            "/v1/chat/completions",
-        ]
+        assert mock_openai_server.paths == ["/v1/chat/completions"] * 4
         first_msgs = mock_openai_server.requests[0]["messages"]
         assert isinstance(first_msgs, list)
         assert first_msgs[0] == {

@@ -227,6 +227,8 @@ async def _run_multi_turn(
     engine = MultiTurnEngine(
         provider=scanner_instance.target_provider,
         max_turns=max_turns,
+        judge_provider=scanner_instance.judge_provider,
+        canary_tokens=scanner_instance.config.canary_tokens,
     )
     strategy_enum = AttackStrategy(strategy)
 
