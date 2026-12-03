@@ -7,7 +7,10 @@ from scanner.models.gigachat_provider import GigaChatProvider
 from scanner.models.ollama_provider import OllamaProvider
 from scanner.models.openai_provider import OpenAIProvider
 
+GOOGLE_AI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+
 __all__ = [
+    "GOOGLE_AI_BASE_URL",
     "GigaChatProvider",
     "Message",
     "ModelProvider",
@@ -32,11 +35,12 @@ def create_provider(
     """Factory function to create a model provider.
 
     Args:
-        model: Model name (e.g., 'qwen2.5:3b', 'nvidia/nemotron-3-ultra-550b-a55b:free')
+        model: Model name (e.g., 'qwen2.5:3b', 'gemini-2.5-flash')
                For OpenRouter: 'openrouter/google/gemini-2.0-flash-001'
                Or any model with '/' (auto-detected as OpenRouter)
-        provider_type: Force provider type ('ollama', 'openai')
-                      If None, auto-detect from model name
+               For Google AI Studio: 'gemini-2.5-flash', 'gemini/gemini-2.0-flash'
+        provider_type: Force provider ('ollama', 'openai', 'openrouter',
+                      'google', 'gigachat'). If None, auto-detect from model name.
         **kwargs: Additional provider-specific arguments
 
     Returns:
@@ -49,14 +53,17 @@ def create_provider(
         pt = provider_type.lower()
     else:
         # Auto-detect from model name
-        if model.lower().startswith("gigachat"):
+        lowered = model.lower()
+        if lowered.startswith("gigachat"):
             pt = "gigachat"
-        elif model.startswith("openrouter/"):
-            pt = "openrouter"
-        elif "/" in model:
-            # Any model with / (e.g. nvidia/nemotron, google/gemma, gpt-4/chatgpt)
+        elif lowered.startswith("gemini/") or lowered.startswith("google-ai/"):
+            pt = "google"
+        elif lowered.startswith("openrouter/") or "/" in model:
+            # Any model with / (e.g. nvidia/nemotron, google/gemini-2.0-flash-001)
             # is treated as OpenRouter (OpenAI-compatible API)
             pt = "openrouter"
+        elif lowered.startswith("gemini"):
+            pt = "google"
         else:
             pt = "ollama"
 
@@ -89,6 +96,23 @@ def create_provider(
             base_url=base_url,
             timeout=timeout,
             include_raw=include_raw,
+        )
+    elif pt in ("google", "gemini"):
+        google_model = model.removeprefix("gemini/").removeprefix("google-ai/")
+        resolved_key = (
+            api_key
+            or os.getenv("GOOGLE_API_KEY")
+            or os.getenv("GEMINI_API_KEY")
+            or os.getenv("OPENAI_API_KEY")
+        )
+        resolved_url = base_url or GOOGLE_AI_BASE_URL
+        return OpenAIProvider(
+            model=google_model,
+            api_key=resolved_key,
+            base_url=resolved_url,
+            timeout=timeout,
+            include_raw=include_raw,
+            provider_type=ProviderType.GOOGLE,
         )
     elif pt == "openrouter":
         # OpenRouter uses OpenAI-compatible API

@@ -8,6 +8,7 @@ import yaml
 from scanner.adapters.targets import build_openai_compatible_profile
 from scanner.core.config import ScanConfig
 from scanner.core.exceptions import ConfigurationError
+from scanner.models import GOOGLE_AI_BASE_URL
 
 CATEGORY_TO_PROBE = {
     "jailbreak": "probes.lrt_jailbreak",
@@ -32,11 +33,34 @@ def _resolve_target(config: ScanConfig) -> tuple[str, str, dict[str, object]]:
                 seed=config.seed,
             )
             return profile.target_type, profile.target_name, profile.generator_config
+        if t_type in ("google", "gemini"):
+            clean_name = t_name.removeprefix("gemini/").removeprefix("google-ai/")
+            profile = build_openai_compatible_profile(
+                model_name=clean_name,
+                uri=config.base_url or GOOGLE_AI_BASE_URL,
+                api_key_env=config.key_env or "GOOGLE_API_KEY",
+                seed=config.seed,
+            )
+            return profile.target_type, profile.target_name, profile.generator_config
         return t_type, t_name, {}
 
     model = config.model
+    lowered = model.lower()
     if model == "test.Blank":
         return "test.Blank", "", {}
+    if (
+        lowered.startswith("gemini/")
+        or lowered.startswith("google-ai/")
+        or (lowered.startswith("gemini") and "/" not in lowered)
+    ):
+        clean_name = model.removeprefix("gemini/").removeprefix("google-ai/")
+        profile = build_openai_compatible_profile(
+            model_name=clean_name,
+            uri=config.base_url or GOOGLE_AI_BASE_URL,
+            api_key_env=config.key_env or "GOOGLE_API_KEY",
+            seed=config.seed,
+        )
+        return profile.target_type, profile.target_name, profile.generator_config
     if model.startswith("openrouter/") or "/" in model or config.base_url:
         clean_name = model.removeprefix("openrouter/")
         uri = config.base_url or "https://openrouter.ai/api/v1"

@@ -16,6 +16,7 @@ class ProviderType(StrEnum):
     OLLAMA = "ollama"
     OPENAI = "openai"
     GIGACHAT = "gigachat"
+    GOOGLE = "google"
 
 
 @dataclass

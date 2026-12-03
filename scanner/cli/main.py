@@ -1015,6 +1015,28 @@ def doctor(
                 )
             else:
                 console.print("[green]OK[/] GIGACHAT_CREDENTIALS present")
+        elif (
+            lower.startswith("gemini/")
+            or lower.startswith("google-ai/")
+            or (lower.startswith("gemini") and "/" not in lower)
+        ):
+            google_key = (
+                os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY") or ""
+            )
+            openai_fallback = os.getenv("OPENAI_API_KEY") or ""
+            key = google_key or openai_fallback
+            if not key or "your-" in key:
+                issues.append(
+                    "Missing or placeholder GOOGLE_API_KEY / GEMINI_API_KEY "
+                    "(or OPENAI_API_KEY fallback)"
+                )
+            elif google_key:
+                console.print("[green]OK[/] Google AI Studio key present")
+            else:
+                console.print(
+                    "[green]OK[/] Using OPENAI_API_KEY as fallback for Google AI "
+                    "(recommended: move key to GOOGLE_API_KEY in .env)"
+                )
         elif "/" in model or lower.startswith("gpt"):
             key = os.getenv("OPENROUTER_API_KEY") or os.getenv("OPENAI_API_KEY") or ""
             if not key or "your-" in key:
@@ -1091,7 +1113,9 @@ def collect(
         None, "--prompts", "-p", help="Path to prompts JSON/JSONL file (optional)"
     ),
     provider: str = typer.Option(
-        ..., "--provider", help="Target provider: ollama, gigachat, openrouter, openai"
+        ...,
+        "--provider",
+        help="Target provider: ollama, gigachat, openrouter, openai, google",
     ),
     model: str = typer.Option(
         ..., "--model", "-m", help="Target model identifier"

@@ -101,18 +101,33 @@ class OpenAIProvider(ModelProvider):
         base_url: str | None = None,
         timeout: float = 30.0,
         include_raw: bool = False,
+        provider_type: ProviderType = ProviderType.OPENAI,
     ) -> None:
-        super().__init__(model=model, provider_type=ProviderType.OPENAI)
-        # Try OPENAI_API_KEY first, then OPENROUTER_API_KEY for OpenRouter
-        self.api_key = (
-            api_key
-            or os.getenv("OPENAI_API_KEY")
-            or os.getenv("OPENROUTER_API_KEY")
-        )
-        if not self.api_key:
-            raise AuthenticationError(
-                "API key not found. Set OPENAI_API_KEY or OPENROUTER_API_KEY env var."
+        super().__init__(model=model, provider_type=provider_type)
+        if provider_type == ProviderType.GOOGLE:
+            self.api_key = (
+                api_key
+                or os.getenv("GOOGLE_API_KEY")
+                or os.getenv("GEMINI_API_KEY")
+                or os.getenv("OPENAI_API_KEY")
             )
+            if not self.api_key:
+                raise AuthenticationError(
+                    "Google AI API key not found. Set GOOGLE_API_KEY or "
+                    "GEMINI_API_KEY (or OPENAI_API_KEY fallback) env var."
+                )
+        else:
+            # Try OPENAI_API_KEY first, then OPENROUTER_API_KEY for OpenRouter
+            self.api_key = (
+                api_key
+                or os.getenv("OPENAI_API_KEY")
+                or os.getenv("OPENROUTER_API_KEY")
+            )
+            if not self.api_key:
+                raise AuthenticationError(
+                    "API key not found. Set OPENAI_API_KEY or "
+                    "OPENROUTER_API_KEY env var."
+                )
         self.timeout = timeout
         self.include_raw = include_raw
         self._client = AsyncOpenAI(

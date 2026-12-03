@@ -58,7 +58,9 @@ cp .env.example .env
 
 ```env
 OPENROUTER_API_KEY=sk-or-v1-...
-# OPENAI_API_KEY=sk-...
+GOOGLE_API_KEY=AIza...
+# GEMINI_API_KEY=AIza...          # альтернативное имя переменной для Google AI
+# OPENAI_API_KEY=sk-...           # также работает как fallback для gemini-*
 # GIGACHAT_CREDENTIALS=<base64>
 # OLLAMA_HOST=http://localhost:11434
 ```
@@ -85,10 +87,11 @@ docker run --rm --env-file .env -v "${PWD}/reports:/app/reports" \
 
 | Провайдер | Как указать модель / цель | Переменная окружения | Примечание |
 | --- | --- | --- | --- |
-| **OpenRouter** | `vendor/model` или `openrouter/vendor/model` | `OPENROUTER_API_KEY` | Любое имя со `/` автоматически маршрутизируется в OpenRouter |
+| **OpenRouter** | `vendor/model` или `openrouter/vendor/model` | `OPENROUTER_API_KEY` | Любое имя со `/` (например, `google/gemini-2.0-flash-001`) маршрутизируется в OpenRouter |
+| **Google AI Studio** | `gemini-2.5-flash`, `gemini-2.5-pro`, `gemini/gemini-2.0-flash` | `GOOGLE_API_KEY` / `GEMINI_API_KEY` | Модели `gemini*` идут в Google OpenAI-compatible API; `OPENAI_API_KEY` поддерживается как fallback |
 | **OpenAI** | `gpt-4o-mini` или `target.type: openai` в YAML | `OPENAI_API_KEY` | Поддерживает кастомный `base_url` и OpenAI `tool_calls` |
 | **GigaChat** | `GigaChat`, `GigaChat-Lite`, `GigaChat-Pro` | `GIGACHAT_CREDENTIALS` | Авто-refresh OAuth2-токена и принудительный single-stream (`concurrency=1`) |
-| **Ollama (офлайн)** | `qwen2.5:3b` (**без** префикса `ollama/`) | `OLLAMA_HOST` *(опц.)* | Модели без `/` и без `gpt`/`gigachat` идут на локальный Ollama API |
+| **Ollama (офлайн)** | `qwen2.5:3b` (**без** префикса `ollama/`) | `OLLAMA_HOST` *(опц.)* | Модели без `/` и без `gpt`/`gemini`/`gigachat` идут на локальный Ollama API |
 | **Dry / Garak Test** | `test.Blank` (с `--engine garak`) | — | Синтетический генератор `garak` для проверки пайплайна без сети |
 
 > [!TIP]

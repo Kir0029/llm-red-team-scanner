@@ -291,6 +291,51 @@ def _extract_env_overrides(env: Mapping[str, str]) -> dict[str, object]:
     return overrides
 
 
+def _fallback_env_vars(model: str, target_type: str | None = None) -> tuple[str, ...]:
+    """Select fallback API key env var order based on model/provider type."""
+    t_type = (target_type or "").lower()
+    lower = model.lower()
+    is_google = t_type in ("google", "gemini") or (
+        t_type in ("", "auto")
+        and (
+            lower.startswith("gemini/")
+            or lower.startswith("google-ai/")
+            or (lower.startswith("gemini") and "/" not in lower)
+        )
+    )
+    if is_google:
+        return ("GOOGLE_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY")
+    if t_type == "openai" or (t_type in ("", "auto") and lower.startswith("gpt")):
+        return ("OPENAI_API_KEY", "OPENROUTER_API_KEY")
+    return ("OPENROUTER_API_KEY", "OPENAI_API_KEY")
+
+
+def _resolve_fallback_key(
+    merged: dict[str, object],
+    env_map: Mapping[str, str],
+    model_field: str,
+    type_field: str,
+    target_field: str,
+) -> None:
+    """Resolve API key from env_map fallback vars if not already set."""
+    if target_field in merged:
+        return
+    raw_model = merged.get(model_field)
+    if not isinstance(raw_model, str) or not raw_model:
+        return
+    raw_type_cfg = merged.get(type_field)
+    target_type = (
+        raw_type_cfg.get("type")
+        if isinstance(raw_type_cfg, dict)
+        and isinstance(raw_type_cfg.get("type"), str)
+        else None
+    )
+    for fallback_var in _fallback_env_vars(raw_model, target_type):
+        if env_map.get(fallback_var):
+            merged[target_field] = SecretStr(env_map[fallback_var])
+            break
+
+
 def load_scan_config(
     yaml_path: str | Path | None = None,
     cli_overrides: Mapping[str, object] | None = None,
@@ -336,11 +381,14 @@ def load_scan_config(
     key_env = merged.get("key_env")
     if isinstance(key_env, str) and key_env in env_map and env_map[key_env]:
         merged["api_key"] = SecretStr(env_map[key_env])
-    elif "api_key" not in merged:
-        for fallback_var in ("OPENROUTER_API_KEY", "OPENAI_API_KEY"):
-            if env_map.get(fallback_var):
-                merged["api_key"] = SecretStr(env_map[fallback_var])
-                break
+    else:
+        _resolve_fallback_key(
+            merged,
+            env_map,
+            model_field="model",
+            type_field="target",
+            target_field="api_key",
+        )
 
     judge_key_env = merged.get("judge_key_env")
     if (
@@ -349,6 +397,14 @@ def load_scan_config(
         and env_map[judge_key_env]
     ):
         merged["judge_api_key"] = SecretStr(env_map[judge_key_env])
+    else:
+        _resolve_fallback_key(
+            merged,
+            env_map,
+            model_field="judge_model",
+            type_field="judge_provider_config",
+            target_field="judge_api_key",
+        )
 
     try:
         return ScanConfig.model_validate(merged)
