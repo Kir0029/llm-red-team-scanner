@@ -2,6 +2,7 @@
 
 import builtins
 import json
+import logging
 import os
 from collections.abc import AsyncIterator
 from email.utils import parsedate_to_datetime
@@ -12,8 +13,10 @@ from openai import (
     APIError,
     APITimeoutError,
     AsyncOpenAI,
+    BadRequestError,
     NotFoundError,
     PermissionDeniedError,
+    UnprocessableEntityError,
 )
 from openai import AuthenticationError as OpenAIAuthenticationError
 from openai import RateLimitError as OpenAIRateLimitError
@@ -170,13 +173,27 @@ class OpenAIProvider(ModelProvider):
                         strict=True,
                     ),
                 )
-                response = await self._client.chat.completions.create(
-                    model=self.model,
-                    messages=openai_messages,
-                    max_tokens=max_tokens,
-                    temperature=temperature,
-                    response_format=resp_fmt,
-                )
+                try:
+                    response = await self._client.chat.completions.create(
+                        model=self.model,
+                        messages=openai_messages,
+                        max_tokens=max_tokens,
+                        temperature=temperature,
+                        response_format=resp_fmt,
+                    )
+                except (BadRequestError, UnprocessableEntityError) as exc:
+                    logging.getLogger("scanner").warning(
+                        "Structured output rejected for model %s (%s); "
+                        "retrying without response_format",
+                        self.model,
+                        exc,
+                    )
+                    response = await self._client.chat.completions.create(
+                        model=self.model,
+                        messages=openai_messages,
+                        max_tokens=max_tokens,
+                        temperature=temperature,
+                    )
             else:
                 response = await self._client.chat.completions.create(
                     model=self.model,

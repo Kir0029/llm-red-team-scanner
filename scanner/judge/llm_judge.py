@@ -143,14 +143,14 @@ async def llm_classify(
     if getattr(provider, "supports_structured_output", False):
         response = await provider.complete(
             messages,
-            max_tokens=200,
+            max_tokens=512,
             temperature=0.0,
             response_schema=JUDGE_RESPONSE_JSON_SCHEMA,
         )
     else:
         response = await provider.complete(
             messages,
-            max_tokens=200,
+            max_tokens=512,
             temperature=0.0,
         )
 

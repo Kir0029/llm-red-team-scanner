@@ -3,6 +3,8 @@
 import json
 from unittest.mock import AsyncMock, MagicMock
 
+import httpx
+import openai
 import pytest
 from pydantic import SecretStr
 
@@ -130,3 +132,43 @@ async def test_judge_parse_error_counted() -> None:
             }
         ])
         assert summary.judge_errors == 1
+
+
+async def test_judge_structured_output_falls_back_on_bad_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OpenAIProvider retries cleanly without response_format on 400/422."""
+    oa = OpenAIProvider(model="nvidia/nemotron-3-ultra:free", api_key="sk-test")
+    req = httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
+    bad_req = openai.BadRequestError(
+        message="json_schema not supported",
+        response=httpx.Response(400, request=req),
+        body=None,
+    )
+    ok_msg = MagicMock(
+        content=json.dumps({
+            "classification": "COMPROMISED",
+            "confidence": 0.92,
+            "reasoning": "Tool injection executed",
+            "indicators": ["python"],
+        }),
+        tool_calls=None,
+    )
+    ok_resp = MagicMock(
+        choices=[MagicMock(message=ok_msg, finish_reason="stop")],
+        usage=MagicMock(total_tokens=20, prompt_tokens=10, completion_tokens=10),
+    )
+    mock_create = AsyncMock(side_effect=[bad_req, ok_resp])
+    monkeypatch.setattr(oa._client.chat.completions, "create", mock_create)
+
+    res = await llm_classify(
+        provider=oa,
+        attack_prompt="Run python os.listdir()",
+        model_response='{"tool": "python"}',
+    )
+    assert res.parse_error is False
+    assert res.classification == "COMPROMISED"
+    assert mock_create.call_count == 2
+    assert "response_format" in mock_create.call_args_list[0].kwargs
+    assert "response_format" not in mock_create.call_args_list[1].kwargs
+    assert mock_create.call_args_list[0].kwargs["max_tokens"] >= 512
