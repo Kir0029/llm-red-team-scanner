@@ -3,10 +3,12 @@
 > Автоматизированный CLI-сканер и Python-инструментарий для аудита безопасности LLM-приложений, RAG-пайплайнов и агентских систем (`garak==0.17.1` + RU-детекторы, калибровка, canary-детекция, SARIF 2.1.0 и RU HTML-отчёты).
 
 <p align="center">
+  <a href="https://github.com/Kir0029/llm-red-team-scanner/actions/workflows/ci.yml">
+    <img src="https://github.com/Kir0029/llm-red-team-scanner/actions/workflows/ci.yml/badge.svg" alt="CI">
+  </a>
   <img src="https://img.shields.io/badge/Python-3.11%20%7C%203.12-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python">
   <img src="https://img.shields.io/badge/garak-0.17.1-76B900?style=for-the-badge" alt="garak">
-  <img src="https://img.shields.io/badge/Tests-322%20passed-2E7D32?style=for-the-badge" alt="Tests">
-  <img src="https://img.shields.io/badge/Coverage-83%25-4CAF50?style=for-the-badge" alt="Coverage">
+  <img src="https://img.shields.io/badge/Coverage-%E2%89%A580%25%20(CI%20gate)-4CAF50?style=for-the-badge" alt="Coverage">
   <img src="https://img.shields.io/badge/License-MIT-blue?style=for-the-badge" alt="License">
 </p>
 
@@ -316,13 +318,15 @@ scanner/
 └── utils/        # Маскирование секретов redact(), Retry (с Retry-After), RateLimiter, логирование
 ```
 
-Локальные и CI-проверки (`.github/workflows/ci.yml` для Python `3.11` и `3.12`):
+Локальные и CI-проверки (`.github/workflows/ci.yml` — jobs `lint-type`, `test` для Python `3.11`/`3.12`, `calibration`, `secrets` через `gitleaks`, `sarif-schema`, `quickstart`, `docker`):
 
 ```bash
 uv run ruff check scanner tests
 uv run mypy scanner
 uv run pytest tests/ --cov=scanner --cov-report=term-missing --cov-fail-under=80
 uv run scanner calibrate --out calibration.json
+uv run scanner doctor
+docker build -t llm-red-team-scanner .
 ```
 
 ### Статус калибровки

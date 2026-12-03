@@ -37,3 +37,69 @@ jobs:
         run: uv sync --locked
       - name: Run pytest with coverage
         run: uv run pytest tests/ --cov=scanner --cov-report=term-missing --cov-fail-under=80
+
+  calibration:
+    name: Calibration Gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Set up Python
+        run: uv python install 3.12
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Run calibration CLI & regression tests
+        run: |
+          uv run scanner calibrate --out calibration.json
+          uv run pytest tests/test_calibration.py -v
+
+  secrets:
+    name: Secret Scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  sarif-schema:
+    name: SARIF 2.1.0 Schema Validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Set up Python
+        run: uv python install 3.12
+      - name: Install dependencies
+        run: uv sync --locked
+      - name: Generate and validate SARIF against official schema
+        run: |
+          uv run scanner scan --model test.Blank --patterns tool_abuse --engine garak --output sarif --output-dir /tmp/sarif-ci
+          uv run python -c "import json, jsonschema; from pathlib import Path; s = json.loads(Path('tests/schemas/sarif-schema-2.1.0.json').read_text()); r = json.loads(Path('/tmp/sarif-ci/test.Blank_results.sarif').read_text()); jsonschema.validate(r, s)"
+
+  quickstart:
+    name: README Quickstart Smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Set up Python
+        run: uv python install 3.12
+      - name: Run literal quickstart steps
+        run: |
+          uv sync --locked
+          cp .env.example .env
+          uv run scanner doctor
+          uv run scanner scan --model qwen2.5:3b --patterns tool_abuse --dry-run --estimate
+
+  docker:
+    name: Docker Build & Smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Docker image
+        run: docker build -t llm-red-team-scanner .
+      - name: Run doctor in container
+        run: docker run --rm llm-red-team-scanner doctor
